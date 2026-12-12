@@ -99,7 +99,8 @@ nearest Main-class chain with usable mileage; spurs/sidings/yards cannot hide it
 Keep uncalibrated mainlines selectable, label unverified reference points, and retain
 explicit locks even without mileage. Auto is an explicit unlock. Use each chain's
 nearest pass, never a farther calibrated pass. Show distance and mode; no extrapolation
-or fabricated milepost. Hide readings/choices on stale/no-permission/no-fix. The strict
+or fabricated milepost. Without a fresh fix, hide live readings and nearby choices
+while keeping the national subdivision picker available. The strict
 matcher remains diagnostic in Position details; only reuse direction for the same chain.
 Legacy privacy tests start with a real saved basemap-off choice; a separate fresh-visit
 case must test default-on and persistent opt-out. Ignore generated build/ in linters.

@@ -28,19 +28,20 @@ tests.
 
 ## Guarantees
 
-- **Privacy.** Only three files are ever requested: the manifest, the snapshot and the
-  asset-details file, at `baseUrl` plus the manifest's plain relative paths. No query string, no
-  cookies, no referrer, and no coordinates or user data anywhere. Everyone downloads the same
-  files, so the host learns nothing about where anyone is. Nothing about a fix is stored.
+- **Privacy.** This client requests the same national manifest, snapshot and asset
+  details for every location. It omits credentials and referrer, sends no GPS
+  coordinates and stores no fixes. The host can see the requester's IP address.
+  The app's separate basemap requests can reveal the displayed area. See
+  [Layers, sources and privacy](../../docs/QUICK-START.md#layers-sources-and-privacy).
 - **Integrity.** A body that is shorter or longer than the manifest's `gzipBytes`, or whose stream
   errors, is rejected before hashing. A body whose SHA-256 is not the manifest's is rejected
   before storing. Neither is ever decoded.
 - **Only data this app can read is installed.** A manifest whose `snapshotFormat` is not the
   layout this decoder reads is refused with `UNSUPPORTED_FORMAT` before any request. Files that
   pass their hash are decoded in full before they are stored; a snapshot that does not decode
-  (`INVALID_SNAPSHOT`) is never stored and the previous version stays. Cost: a download decodes
-  the snapshot twice (once to check, once in `loadNetwork`), a median of 0.71 s more per new build in
-  Node 22 on a desktop for the national snapshot; no phone has been measured.
+  (`INVALID_SNAPSHOT`) is never stored and the previous version stays. On a cache miss,
+  `ensureNetwork` uses `fetchNetwork` to decode once and return the in-memory result.
+  Calling `downloadSnapshot` for a new build and then `loadNetwork` decodes twice.
 - **Old data stays.** A new version is stored completely, with the manifest entry last, before
   any other version is deleted. A failed download or a refused write leaves the previous version
   in use. Limit: re-installing the version already installed overwrites it in place, so a

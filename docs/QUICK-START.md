@@ -4,6 +4,14 @@
 no account or app installation is required. The first visit automatically loads
 about 14 MB of public railway data.
 
+## Updating a cached copy
+
+If the route menu has no **Search subdivisions** field, open CANTRE online
+and let it finish loading. Close all CANTRE tabs and installed app windows,
+wait a few seconds and reopen the site. A pending app update can then take
+effect. Keep the saved rail data. Reopening starts in **Auto**, so select
+your subdivision again if needed.
+
 ## Explore without GPS
 
 1. Open **Menu → Find a location**.

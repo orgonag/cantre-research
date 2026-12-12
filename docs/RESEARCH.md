@@ -2,13 +2,27 @@
 
 ## Live tracker audit — 2026-12-12
 
-**Release checked before the changes.** The public site served the build from
-[the successful Pages run for 703fc90](https://github.com/orgonag/cantre-research/actions/runs/41172714687).
-Both national files matched the byte counts and SHA-256 values in the
-[manifest](https://orgonag.github.io/cantre-research/data/manifest.json).
-A clean browser with simulated location loaded the site, followed movement,
-kept a section lock, returned to Auto and reopened offline. This entry records
-development checks. See the Pages workflow for the subsequent release receipt.
+**Released December 12, 2026 (Saskatchewan time).** [PR #22](https://github.com/orgonag/cantre-research/pull/22)
+passed [PR checks](https://github.com/orgonag/cantre-research/actions/runs/48947605406)
+and merged as [0338681](https://github.com/orgonag/cantre-research/commit/03386819eafb443a2c50b5936f1d61d4ee9447b2).
+The [main checks](https://github.com/orgonag/cantre-research/actions/runs/48948273908)
+and [Pages deployment](https://github.com/orgonag/cantre-research/actions/runs/48948286699)
+passed. The [live app](https://orgonag.github.io/cantre-research/) served
+`assets/index-CKWuxYdE.js`, identical to the local production build. The
+snapshot (12,366,349 bytes) and asset details (1,871,505 bytes) matched the
+[manifest](https://orgonag.github.io/cantre-research/data/manifest.json) sizes
+and SHA-256 hashes. Neither response had a Content-Encoding header. The data
+were unchanged from [the previous release](https://github.com/orgonag/cantre-research/actions/runs/41172714687).
+
+**Live browser check.** In a clean Chromium profile with simulated GPS and the
+basemap off, subdivision search and locking worked while the milepost updated
+with movement. Switching back to Auto at a mapped diamond showed a warning.
+The first offline reload rendered the GPS marker and mileage continued to
+update. A stale fix cleared the reading. No page errors or requests to other
+origins were observed in this configuration. A separate profile with the old
+app cached initially reopened the old interface. After all app windows were
+closed, the update took effect. The new picker appeared on reopening without
+another rail-data download. See the [quick guide](QUICK-START.md#updating-a-cached-copy).
 
 **Coverage.** The October 25 snapshot `nrwn-national-c400fd8d+cantre.0.1.1`
 includes 11 provincial and territorial packages. Summing manifest `chainKm`
@@ -26,6 +40,21 @@ cases, permission recovery, a failed removal, a paused clock and selection
 without a fix. The picker can lock a subdivision across sections without changing
 identities at a crossing. The [selection contract](CORE-RAILHUD.md#live-selection-and-recovery)
 describes motion evidence, fallback warnings and offline limits.
+
+**National replay.** These were local simulations against the snapshot above
+with 5 m reported GPS accuracy. They check software behaviour only.
+
+- For every Main-class subdivision, a lock was tested at the middle vertex of
+  its first mapped geometry and at a shared synthetic location. All 758 trials
+  kept exactly one selected section with the requested subdivision ID. A lock
+  can still have no mileage.
+- Each of the 130 mapped diamond locations was tested independently with no
+  movement history. All produced a warning. The strict matcher reported
+  `AMBIGUOUS_ROUTE` at 101 and `MATCHED_SUBDIVISION` at 29.
+- A 15-minute simulated trip at 20 m/s supplied 876 fixes at one-second
+  intervals, excluding a 25-second gap. The reading went stale, the subdivision
+  lock survived the gap and fresh fixes restored the reading. Switching back
+  to Auto released the lock.
 
 **Calibration replay.** Of 2,768 interval ends, 2,675 coincide exactly with
 a stored vertex position. Projecting that vertex onto its own chain in 703fc90

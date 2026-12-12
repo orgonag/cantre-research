@@ -38,11 +38,11 @@ licence. The app runs in the browser, with no account or app installation requir
 
 ## Research status and limits
 
-The current map-first interface is live, including the follow/explore changes merged
-in [PR #19](https://github.com/orgonag/cantre-research/pull/19). The calculation core,
-matching engine, public-data pipeline and browser app are implemented. Independent
-field validation, the formal evaluation report and the methods publication remain
-unfinished. Browser tests with mocked GPS do not establish phone or field accuracy.
+The [December 12 release](docs/RESEARCH.md#live-tracker-audit--2026-12-12)
+includes automatic route selection, a searchable subdivision list and offline
+recovery. The [live site](https://orgonag.github.io/cantre-research/) was checked
+with simulated GPS. Independent field validation, the formal evaluation report
+and the methods publication remain unfinished.
 
 Mileposts are **calculated, not surveyed**. The mainline counter is a geometric
 reference, including when the device is away from track; it does not establish which

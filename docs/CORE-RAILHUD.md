@@ -82,8 +82,8 @@ accuracy remain unverified. No matcher/index rewrite was justified by this sampl
   preserves bytes; `CANTRE_DATA_ROOT` optionally selects a locally prepared public dataset.
 - The app is static. There is no application-server build. Build the core package and
   frontend; deployment remains an explicit separate action through the existing workflow.
-- Preserve the previous deployment/data artifacts for rollback. No production data or
-  deployed site was changed by this branch.
+- Preserve the previous deployment and data artifacts for rollback. Record the
+  deployed commit, workflow and live checks in [the research log](RESEARCH.md).
 
 ## Live selection and recovery
 
@@ -121,16 +121,14 @@ The December 2026 update refines the earlier nearest-mainline contract below.
 
 ## Phone follow-up contract
 
-The capped card is horizontally centered at all viewport widths. The main HUD now
-searches for the nearest **mainline with usable mileage**, including off-network fixes.
-It shows NEAREST MAINLINE MILEPOST, distance from mainline and Auto mode. A selected
-route shows SELECTED MAINLINE MILEPOST and a visible lock. These are geometric
-projections, not on-track claims. The GPS map dot stays at the actual fix.
+The capped card is horizontally centered at all viewport widths. The counter
+shows distance from the mainline and indicates Auto or a manual lock.
+[Live selection and recovery](#live-selection-and-recovery) defines how Auto
+chooses a reference, including for off-network fixes. The GPS map dot stays
+at the actual fix.
 
-Only Main-class geometry participates. Search starts at 10 km and expands until a
-usable mainline is found or the loaded geometry is exhausted. The chooser lists the
-nearest eight mainline chains plus the current selection if farther away. It keeps
-uncalibrated alternatives visible. Each chain uses its closest projection, never a
+Only Main-class geometry participates. The nearby list and the national picker
+both include uncalibrated alternatives. Each chain uses its closest projection, never a
 farther calibrated pass substituted for an uncalibrated nearest pass. A lock restricts
 selection without hiding alternatives; missing locked geometry produces no reading.
 Unverified reference points are labelled. If no mainline has usable mileage, show
@@ -138,7 +136,8 @@ the nearest mainline with mileage unavailable. Never bridge gaps or extrapolate.
 
 The original strict match result remains available in Position details. Its direction
 arrow is used only for the same selected chain. Stale or missing GPS clears the
-mainline reading and choices. Roads/places start on for new visits; a saved off
+mainline reading and nearby choices. The national picker remains available.
+Roads/places start on for new visits; a saved off
 choice remains off. Tests use synthetic coordinates; physical-phone validation
 remains separate from browser geolocation emulation.
 
