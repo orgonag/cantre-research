@@ -38,6 +38,11 @@ test('company filters hide rendered tracks without changing the GPS counter or r
 }) => {
   await openApp(page);
   await expect(page.locator('.hud-mp')).toHaveText(/11\.9\d{2}/);
+  // This test compares layers at the same instant. A slow WebKit runner can
+  // spend more than the 15 s GPS lifetime rendering the four pixel checks.
+  // Hold Date.now after the first fix, leaving animation frames and timers
+  // running. The stale-reading tests below advance time independently.
+  await page.clock.setFixedTime(await page.evaluate(() => Date.now()));
   await expect(page.locator('.hud-company')).toContainText('CN');
   await page.locator('.hud-route').click();
   await page.getByRole('button', { name: /^Choose this route: Alpha/ }).click();
