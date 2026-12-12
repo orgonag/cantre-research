@@ -488,3 +488,56 @@ test('keyboard map panning enters exploration and Escape dismisses asset inspect
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('.hud-recenter')).toHaveAttribute('aria-pressed', 'false');
 });
+
+test('search and lock a subdivision outside the nearby list, then resume Auto', async ({
+  page,
+  context,
+}) => {
+  await openApp(page);
+  await expect(page.locator('.hud-mp')).toHaveText(/11\.9\d{2}/);
+  await page.locator('.hud-route').click();
+  const query = page.getByRole('searchbox', { name: 'Search subdivisions' });
+  await query.fill('Missing route');
+  await expect(page.getByText('No mainline subdivisions match your search.')).toBeVisible();
+  await query.fill('  bOrDEr  EAST ');
+  await page.locator('.subdivision-results button').filter({ hasText: 'Border East' }).click();
+  await expect(page.locator('.hud-lock')).toContainText('Subdivision locked');
+  await expect(page.locator('.hud-route')).toContainText('Border East');
+  await expect(page.locator('.hud-warning')).toContainText('GPS does not fit the lock');
+  await context.setGeolocation(PLACES.secondProvince);
+  await expect(page.locator('.hud-mp')).toHaveText(/201\.0\d{2}/);
+  await expect(page.locator('.hud-warning')).toHaveCount(0);
+  await context.setGeolocation(PLACES.chain);
+  await expect(page.locator('.hud-warning')).toContainText('GPS does not fit the lock');
+  await expect(page.locator('.hud-route')).toContainText('Border East');
+  await page.locator('.hud-warning').click();
+  await page.getByRole('button', { name: /^Auto/ }).click();
+  await expect(page.locator('.hud-route')).toContainText('Alpha');
+  await expect(page.locator('.hud-lock')).toHaveCount(0);
+});
+
+test('a diamond shows a reference warning that opens choices, never a confident route', async ({
+  page,
+  context,
+}) => {
+  await context.setGeolocation(PLACES.diamond);
+  await openApp(page);
+  await expect(page.locator('.hud-warning')).toContainText('Route uncertain');
+  await expect(page.locator('.hud-caption')).toHaveText('REFERENCE MILEPOST');
+  await page.locator('.hud-warning').click();
+  await expect(page.getByRole('searchbox')).toBeVisible();
+});
+
+test('the subdivision catalogue works without GPS and never generates a fix', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'geolocation', { value: undefined });
+  });
+  await openApp(page);
+  await page.locator('.hud-route').click();
+  await expect(page.locator('.chooser__item')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Browse all' }).click();
+  await page.locator('.subdivision-results button').filter({ hasText: 'Alpha' }).first().click();
+  await expect(page.locator('.hud-route')).toContainText('Alpha');
+  await expect(page.locator('.hud-mp')).toHaveText('—');
+  await expect(page.locator('.hud-stats')).toContainText('NO FIX');
+});

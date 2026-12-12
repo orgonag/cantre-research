@@ -5,6 +5,7 @@ import {
   closeSheet,
   details,
   TRACK_RGB,
+  GPS_RGB,
   backToPosition,
   card,
   countColour,
@@ -687,7 +688,14 @@ test.describe('offline', () => {
     context,
   }) => {
     await openAndInstall(page);
-    // Wait until the service worker is active and has stored the app shell.
+    // Begin offline use after the first successful map render and shell install.
+    await closeSheet(page);
+    await expect(page.locator('.map__canvas canvas')).toBeVisible();
+    await expect
+      .poll(async () =>
+        countColour(context, await page.locator('.map__canvas').screenshot(), GPS_RGB, 15),
+      )
+      .toBeGreaterThan(50);
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
     });
@@ -708,6 +716,17 @@ test.describe('offline', () => {
     await expect(headline(page)).toBeVisible(); // the installed data loads from this device
     await moveTo(context, PLACES.chain);
     await expect(card(page).locator('.card__mp')).toHaveText('MP 11.91');
+    // A working counter does not prove the JS, CSS and worker for the map survived the
+    // very first offline reload. Move to a different place and require a fresh GPS dot.
+    await closeSheet(page);
+    await moveTo(context, PLACES.secondProvince);
+    await expect(page.locator('.map__canvas canvas')).toBeVisible();
+    await expect(page.locator('.hud-mp')).toHaveText(/201\.0[56]\d/);
+    await expect
+      .poll(async () =>
+        countColour(context, await page.locator('.map__canvas').screenshot(), GPS_RGB, 15),
+      )
+      .toBeGreaterThan(50);
     await context.setOffline(false);
   });
 

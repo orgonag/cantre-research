@@ -21,12 +21,21 @@ that no asset exists.
 ## Use the GPS counter
 
 1. Allow the site's location request if you want location-based readings.
-2. Wait for a fresh GPS fix and the rail data to load. The HUD shows the nearest
-   mainline with usable calibration, its calculated milepost and distance from it.
-3. Tap the route name to inspect nearby alternatives. Selecting a mainline locks
-   the reference for the session. **Auto** returns to automatic selection.
-4. Pan the map to explore. The compact counter continues to refer to GPS, while the
+2. Wait for a fresh GPS fix and the rail data. **Auto** starts with proximity.
+   Direction of travel and recent movement can help distinguish nearby mainlines.
+   A **Reference milepost** can be a projection onto a farther line with mileage.
+   Read the distance and any warning before using the number.
+3. Tap the route name. **Search subdivisions** accepts names and railways, including
+   names typed without accents. **Browse all** shows mainline subdivisions even
+   without GPS. Check the operator and location when names repeat.
+4. Choose **Lock subdivision** to follow the nearest mapped section within that
+   subdivision. Choosing a nearby section instead keeps that particular section
+   fixed. Neither choice changes the GPS fix. If mileage runs out, the lock stays.
+   Choose **Auto** to unlock.
+5. Pan the map to explore. The compact counter continues to refer to GPS, while the
    map camera moves independently. **Follow me** restores camera following.
+6. If GPS is blocked or stale, check the site's location permission, tap the
+   milepost and choose **Retry GPS**. Wait for a fresh fix before reading again.
 
 The nearest/selected-mainline reading is a geometric projection, including from
 positions away from track. It does not identify the track you occupy. GPS accuracy

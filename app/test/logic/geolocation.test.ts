@@ -100,6 +100,90 @@ describe('watchFixes', () => {
     expect(e?.type === 'fix' && 'speedMps' in e.fix).toBe(false);
   });
 
+  it('keeps the position but ignores impossible headings and negative speeds', () => {
+    const { geo, push } = fakeGeo();
+    const events: MatchEvent[] = [];
+    watchFixes(
+      geo,
+      () => NOW,
+      (e) => events.push(e),
+    );
+    for (const heading of [-1, 360, 719]) {
+      push(position({ heading, speed: -1 }));
+    }
+    expect(events).toEqual(
+      Array(3).fill({
+        type: 'fix',
+        fix: { lat: 52.1, lon: -106.6, timestampMs: NOW, accuracyM: 12 },
+      }),
+    );
+  });
+
+  it('ignores late callbacks after cleanup, including a queued denial or future fix', () => {
+    const { geo, push, fail } = fakeGeo();
+    const events: MatchEvent[] = [];
+    const stop = watchFixes(
+      geo,
+      () => NOW,
+      (e) => events.push(e),
+    );
+    stop();
+    fail(error(1));
+    push(position());
+    push(position({}, NOW + 2000));
+    expect(events).toEqual([]);
+    expect(stop.droppedFutureFixes).toBe(0);
+  });
+
+  it('keeps a denied session blocked until the replacement watch receives a position', () => {
+    const { geo, push, fail } = fakeGeo();
+    const events: MatchEvent[] = [];
+    watchFixes(
+      geo,
+      () => NOW,
+      (e) => events.push(e),
+      undefined,
+      'denied',
+    );
+    fail(error(3));
+    push(position({}, NOW + 2000));
+    expect(events).toEqual([{ type: 'locationError', code: 'TIMEOUT' }]);
+    push(position());
+    expect(events[1]).toEqual({ type: 'permission', state: 'granted' });
+    expect(events[2]).toMatchObject({ type: 'fix' });
+  });
+
+  it('reports an absent device without starting a watch', () => {
+    const events: MatchEvent[] = [];
+    const stop = watchFixes(
+      null,
+      () => NOW,
+      (e) => events.push(e),
+    );
+    expect(events).toEqual([{ type: 'locationError', code: 'UNAVAILABLE' }]);
+    stop();
+  });
+
+  it.each([
+    ['SecurityError', { type: 'permission', state: 'denied' }],
+    ['NotAllowedError', { type: 'permission', state: 'denied' }],
+    ['UnknownError', { type: 'locationError', code: 'UNAVAILABLE' }],
+  ])('reports a synchronous %s without stopping the app', (name, expected) => {
+    const { geo, cleared } = fakeGeo();
+    geo.watchPosition = () => {
+      throw new DOMException('blocked', name);
+    };
+    const events: MatchEvent[] = [];
+    const stop = watchFixes(
+      geo,
+      () => NOW,
+      (e) => events.push(e),
+    );
+    expect(events).toEqual([expected]);
+    stop();
+    expect(cleared).toEqual([]);
+  });
+
   it('maps PERMISSION_DENIED to a permission:denied event', () => {
     const { geo, fail } = fakeGeo();
     const events: MatchEvent[] = [];

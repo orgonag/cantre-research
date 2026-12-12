@@ -28,7 +28,7 @@ export type TileBounds = {
  * Units: `sM` and `cumulativeM` are metres along the chain. `sM` holds the pipeline's stored
  * `sMm / 1000`, the position of each vertex in the full chain. `cumulativeM` is `sM` rebased so
  * that `cumulativeM[0] = 0`, which is what `projectOntoPolyline(p, pts, cumulativeM)` expects;
- * the candidate's chain position is then `sM[0] + alongM`.
+ * the matcher interpolates directly between stored `sM` values to preserve rounded endpoints.
  * Limits: when a tile in the middle of a chain is not loaded, the loaded pieces cannot be
  * joined without bridging a gap. They are kept as separate entries (`id`, `id#2`, ...), all with
  * the same `chainBaseId`, and the decoder never interpolates across the gap.

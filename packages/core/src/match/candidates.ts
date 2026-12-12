@@ -37,7 +37,7 @@ export type Fix = {
  *
  * Units: `residualM` is the cross-track distance from the fix to the track, metres. It is a
  * geometric residual, NOT a confidence interval and NOT GPS accuracy. `s` is metres along the
- * chain from the chain's own origin (`sM[0] + alongM`), or null for a segment, which is never
+ * chain from the chain's own origin (interpolated from `sM`), or null for a segment, which is never
  * given a milepost. `bearingDeg` is the track direction at the projection, degrees clockwise
  * from north in [0, 360), forward in the stored vertex order; it is null for a POINT candidate
  * (ruling R26: a zero-length or single-vertex track has no direction), and a null bearing is
@@ -122,7 +122,7 @@ function radiusDegrees(lat: number, radiusM: number): { dLat: number; dLon: numb
   };
 }
 
-/** Bounding box of a vertex list, degrees. The list is non-empty (callers check). */
+/** Bounding box of a vertex list, degrees. Empty lists produce inverted bounds and are skipped. */
 function boundsOf(pts: readonly LatLon[]): TileBounds {
   let south = Infinity;
   let north = -Infinity;
@@ -137,20 +137,35 @@ function boundsOf(pts: readonly LatLon[]): TileBounds {
   return { south, west, north, east };
 }
 
+type Tracks = readonly { readonly pts: readonly LatLon[] }[];
+const boundsCache = new WeakMap<Tracks, readonly TileBounds[]>();
+
+/** The decoder's geometry is immutable. Cache only its boxes, in input order, so every
+ * fix still gets a fresh radius and exact projection. A replaced or filtered array gets
+ * its own bounds even when IDs repeat. Weak keys let abandoned datasets be collected. */
+function trackBounds(tracks: Tracks): readonly TileBounds[] {
+  let boxes = boundsCache.get(tracks);
+  if (boxes === undefined) {
+    boxes = tracks.map((track) => boundsOf(track.pts));
+    boundsCache.set(tracks, boxes);
+  }
+  return boxes;
+}
+
 /** A vertex list that can be projected onto: two or more vertices and non-zero length. */
 function isProjectable(pts: readonly LatLon[], cumulative: Float64Array): boolean {
   return pts.length >= 2 && (cumulative[cumulative.length - 1] ?? 0) > 0;
 }
 
-/** One pass of a track near the fix: residual (m), position from vertex 0 (m), bearing (deg). */
-type Pass = { readonly residualM: number; readonly alongM: number; readonly bearingDeg: number };
+/** One pass of a track near the fix: residual (m), absolute chain position (m), bearing (deg). */
+type Pass = { readonly residualM: number; readonly s: number; readonly bearingDeg: number };
 
 /**
  * Every distinct pass of a projectable polyline within `radiusM` of `here` (ruling R27).
  *
  * Method. Each non-degenerate segment i (cumulative length step > 0) is projected with M1
- * `projectOntoSegment`, giving the minimum distance d_i over that segment, at alongM =
- * cumulative[i] + alongSegmentM (metres). Viewed as a function of position along the chain, the
+ * `projectOntoSegment`, giving the minimum distance d_i over that segment, at s =
+ * sM[i] + t × (sM[i+1] − sM[i]) (metres). Viewed as a function of position along the chain, the
  * cross-track distance has a LOCAL MINIMUM on segment i when:
  * - the projection is interior (not clamped): a perpendicular foot is a minimum of a continuous
  *   function along the chain; or
@@ -162,7 +177,7 @@ type Pass = { readonly residualM: number; readonly alongM: number; readonly bear
  * For a closed cycle (`cyclic`: the flag is set and the first and last vertex coincide) the last
  * segment is followed by the first, so the seam is not an end, and the along-track separation
  * wraps: sep = min(|da|, L - |da|) with L the total length (metres).
- * Minima with d <= radiusM are sorted by (d, alongM) and kept greedily: a minimum is a new pass
+ * Minima with d <= radiusM are sorted by (d, s) and kept greedily: a minimum is a new pass
  * only if its separation from EVERY better pass kept is more than `radiusM` (metres along the
  * chain). Two minima closer than that are one stretch of track near the fix (a gentle bend), not
  * two passes. The first pass is the global best, the same projection M1 `projectOntoPolyline`
@@ -173,7 +188,7 @@ type Pass = { readonly residualM: number; readonly alongM: number; readonly bear
 function passesNear(
   here: LatLon,
   pts: readonly LatLon[],
-  cumulative: Float64Array,
+  sM: Float64Array,
   radiusM: number,
   cyclic: boolean,
 ): Pass[] {
@@ -181,11 +196,11 @@ function passesNear(
   const segs: Seg[] = [];
   for (let i = 0; i + 1 < pts.length; i += 1) {
     // A zero-length step (duplicate vertex) has no direction; its point is covered by neighbours.
-    if ((cumulative[i + 1] ?? 0) - (cumulative[i] ?? 0) > 0) {
+    if ((sM[i + 1] ?? 0) - (sM[i] ?? 0) > 0) {
       segs.push({ i, r: projectOntoSegment(here, pts[i] as LatLon, pts[i + 1] as LatLon) });
     }
   }
-  const totalM = cumulative[cumulative.length - 1] ?? 0; // metres
+  const totalM = (sM[sM.length - 1] ?? 0) - (sM[0] ?? 0); // length of this piece, metres
   const minima: Pass[] = [];
   segs.forEach(({ i, r }, k) => {
     const prev = segs[k - 1] ?? (cyclic ? segs[segs.length - 1] : undefined);
@@ -195,21 +210,26 @@ function passesNear(
       (r.clamped === 'start' && prev === undefined) ||
       (r.clamped === 'end' && (next === undefined || next.r.clamped === 'start'));
     if (isMin && r.crossTrackM <= radiusM) {
+      // Invert locateMilepost's vertex interpolation using the stored chain positions (m).
+      // They are rounded to millimetres. Adding an independently measured segment length
+      // can put the exact first or last anchor outside its bracket. Preserve endpoints exactly.
+      const a = sM[i] as number;
+      const b = sM[i + 1] as number;
       minima.push({
         residualM: r.crossTrackM,
-        alongM: (cumulative[i] ?? 0) + r.alongSegmentM, // m from vertex 0
+        s: r.t === 1 ? b : a + r.t * (b - a),
         bearingDeg: bearingDeg(pts[i] as LatLon, pts[i + 1] as LatLon),
       });
     }
   });
-  minima.sort((x, y) => x.residualM - y.residualM || x.alongM - y.alongM);
+  minima.sort((x, y) => x.residualM - y.residualM || x.s - y.s);
   const separation = (x: number, y: number): number => {
     const d = Math.abs(x - y); // metres along the chain
     return cyclic ? Math.min(d, totalM - d) : d;
   };
   const kept: Pass[] = [];
   for (const m of minima) {
-    if (kept.every((k) => separation(k.alongM, m.alongM) > radiusM)) {
+    if (kept.every((k) => separation(k.s, m.s) > radiusM)) {
       kept.push(m);
     }
   }
@@ -260,12 +280,13 @@ function missesBox(fix: Fix, box: TileBounds, dLat: number, dLon: number): boole
  *   one, so only a hand-built view can contain it).
  * Each track is first screened by its bounding box inflated by the radius in degrees (see
  * `radiusDegrees`); the screen is conservative, so it never drops a track the exact measure keeps.
- * Chain `s` = `sM[0] + alongM` (metres along the full chain); a segment has `s: null`.
+ * Chain `s` lies between the two stored vertex positions (metres); a segment has `s: null`.
  * Bearing = direction of the polyline segment the projection lies on (null for a point).
  * Order: {@link compareCandidates}, so the same network in any array order gives deep-equal output.
  * Units: degrees in (fix), metres out. Limits: residual is a geometric distance, not a confidence.
- * Cost: O(vertices of tracks whose box is hit); no spatial index. Throws `CoreInputError` for a
- * non-finite or out-of-envelope position or a bad accuracy.
+ * The first search scans all vertices for bounds. Later searches scan the same track list's
+ * boxes and project only tracks whose box is hit. Throws `CoreInputError` for a non-finite or
+ * out-of-envelope position or a bad accuracy.
  */
 export function findCandidates(net: NetworkView, fix: Fix, cfg: MatchConfig): Candidate[] {
   assertLatLon(fix);
@@ -274,9 +295,12 @@ export function findCandidates(net: NetworkView, fix: Fix, cfg: MatchConfig): Ca
   const here: LatLon = { lat: fix.lat, lon: fix.lon };
   const out: Candidate[] = [];
 
-  for (const chain of net.chains) {
+  const chainBoxes = trackBounds(net.chains);
+  for (let i = 0; i < net.chains.length; i += 1) {
+    if (missesBox(fix, chainBoxes[i] as TileBounds, dLat, dLon)) continue;
+    const chain = net.chains[i] as NetworkView['chains'][number];
     const first = chain.pts[0];
-    if (first === undefined || missesBox(fix, boundsOf(chain.pts), dLat, dLon)) {
+    if (first === undefined) {
       continue;
     }
     const fields = {
@@ -297,19 +321,17 @@ export function findCandidates(net: NetworkView, fix: Fix, cfg: MatchConfig): Ca
       continue;
     }
     const cyclic = isClosedCycle(chain.cycle, chain.pts);
-    for (const pass of passesNear(here, chain.pts, chain.cumulativeM, radiusM, cyclic)) {
-      out.push({
-        ...fields,
-        residualM: pass.residualM,
-        s: s0 + pass.alongM, // m: absolute chain position of the projection
-        bearingDeg: pass.bearingDeg,
-      });
+    for (const pass of passesNear(here, chain.pts, chain.sM, radiusM, cyclic)) {
+      out.push({ ...fields, ...pass });
     }
   }
 
-  for (const seg of net.segments) {
+  const segmentBoxes = trackBounds(net.segments);
+  for (let i = 0; i < net.segments.length; i += 1) {
+    if (missesBox(fix, segmentBoxes[i] as TileBounds, dLat, dLon)) continue;
+    const seg = net.segments[i] as NetworkView['segments'][number];
     const first = seg.pts[0];
-    if (first === undefined || missesBox(fix, boundsOf(seg.pts), dLat, dLon)) {
+    if (first === undefined) {
       continue;
     }
     const fields = {

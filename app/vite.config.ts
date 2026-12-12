@@ -74,6 +74,9 @@ export default defineConfig({
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/\/data\//],
         cleanupOutdatedCaches: true,
+        // Intercept first-visit map imports once activation completes. Updated workers
+        // still wait for existing clients to close. Do not enable skipWaiting.
+        clientsClaim: true,
         // Empties the maplibre run-time cache when a new service worker activates (no IndexedDB).
         importScripts: ['sw-cleanup.js'],
         runtimeCaching: [

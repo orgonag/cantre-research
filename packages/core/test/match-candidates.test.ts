@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { CoreInputError, MATCH_CONFIG, cumulativeLengthsM, fromLocalM } from '../src/index.js';
+import {
+  CoreInputError,
+  MATCH_CONFIG,
+  cumulativeLengthsM,
+  fromLocalM,
+  milepostFor,
+} from '../src/index.js';
 import {
   coverageOf,
   diamondsNear,
@@ -10,6 +16,7 @@ import type { Fix } from '../src/match/candidates.js';
 import {
   ORIGIN,
   coverageAround,
+  interval,
   network,
   siding,
   straightChain,
@@ -53,6 +60,38 @@ describe('findCandidates', () => {
     const chain = straightChain('c', ORIGIN, 1000, 3000, { bearingDeg: 90 });
     const cands = findCandidates(network({ chains: [chain] }), fixAt(1500, 10), MATCH_CONFIG);
     expect(cands[0]?.s).toBeCloseTo(1500, 3);
+  });
+
+  it('uses stored millimetres at both calibration limits and inside a split chain piece', () => {
+    // Two 99.9996 m steps. The snapshot rounds each absolute position to millimetres.
+    // Adding a raw step to the stored start of either edge lands outside the interval.
+    const chain = straightChain('c#2', ORIGIN, 1000, 1199.9992, {
+      chainBaseId: 'c',
+      stepM: 99.9996,
+    });
+    const sM = Float64Array.from(chain.sM, (s) => Math.round(s * 1000) / 1000);
+    const piece = { ...chain, sM, cumulativeM: Float64Array.from(sM, (s) => s - 1000) };
+    const net = network({
+      chains: [piece],
+      intervals: [
+        interval('test', 'c', [
+          { s: 1100, mp: 8 },
+          { s: 1199.999, mp: 8.06 },
+        ]),
+      ],
+    });
+    const project = (fix: Fix) => {
+      const [candidate] = findCandidates(net, fix, MATCH_CONFIG);
+      if (!candidate) throw new Error('Expected a candidate on the split piece');
+      return { s: candidate.s, milepost: milepostFor(net, candidate, 5).milepost };
+    };
+    const first = project({ ...fixAt(0, 0), ...piece.pts[1] });
+    const last = project({ ...fixAt(0, 0), ...piece.pts[2] });
+    expect(first).toMatchObject({ s: 1100, milepost: { kind: 'calibrated', mp: 8 } });
+    expect(last).toMatchObject({ s: 1199.999, milepost: { kind: 'calibrated', mp: 8.06 } });
+    expect(project(fixAt(1149.9994, 0)).s).toBeCloseTo(1149.9995, 8);
+    // Do not introduce a tolerance that extends the bracket into an uncalibrated stretch.
+    expect(project(fixAt(1099.9994, 0)).milepost?.kind).toBe('uncalibrated');
   });
 
   it('joins operators and track classes with + and keeps the base id of a split piece', () => {
@@ -174,6 +213,21 @@ describe('findCandidates', () => {
     for (const t of tight) {
       expect(wide.some((w) => w.chainId === t.chainId)).toBe(true);
     }
+  });
+
+  it('keeps geometry bounds independent of the last fix and of IDs reused by new data', () => {
+    const view = (lateralM: number) =>
+      network({
+        chains: [straightChain('c', ORIGIN, 0, 500, { lateralM })],
+        segments: [siding('s', ORIGIN, 0, 500, { lateralM })],
+      });
+    const initial = view(200);
+    const replacement = view(0);
+    const fix = fixAt(250, 0);
+    expect(findCandidates(initial, fix, MATCH_CONFIG)).toHaveLength(0);
+    expect(findCandidates(initial, fixAt(250, -200), MATCH_CONFIG)).toHaveLength(2);
+    expect(findCandidates(replacement, fix, MATCH_CONFIG)).toHaveLength(2);
+    expect(findCandidates(initial, fix, MATCH_CONFIG)).toHaveLength(0);
   });
 
   it('keeps a diagonal chain whose bounding box only just reaches the radius', () => {

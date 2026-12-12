@@ -17,10 +17,13 @@ licence. The app runs in the browser, with no account or app installation requir
 ## What you can try
 
 - Open the site and allow location if you want the live GPS counter. The national
-  railway data loads automatically (about 14 MB). The counter shows the nearest
-  mainline with usable calibration, or the mainline you explicitly select.
-- Tap the route name to compare nearby mainlines. A manual choice stays locked for
-  the session; choose **Auto** to return to automatic selection.
+  railway data loads automatically (about 14 MB). **Auto** uses proximity and can
+  resolve close choices using direction of travel and recent movement. A warning
+  flags uncertain routes and closer lines that lack mileage.
+- Tap the route name to compare nearby sections or **Search subdivisions** by
+  name or railway. **Browse all** also works without GPS. Lock a subdivision to
+  follow its closest mapped mainline section, or choose one nearby section to
+  keep it fixed. Choose **Auto** to unlock. A fresh fix is required for a reading.
 - Pan the map and tap an asset to inspect its public source details. GPS processing
   continues while the camera is exploring; **Follow me** returns the camera to GPS.
 - Use **Menu → Find a location** to search by subdivision and milepost without GPS.

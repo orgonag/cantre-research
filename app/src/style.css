@@ -939,3 +939,49 @@ progress {
   display: block;
   font-size: 0.85em;
 }
+
+.mainline-chooser .field label {
+  font-weight: 600;
+}
+.subdivision-search {
+  display: flex;
+  gap: 0.5rem;
+}
+.subdivision-search input {
+  flex: 1;
+  min-width: 0;
+}
+.subdivision-search button {
+  max-width: 42%;
+  padding-inline: 0.6rem;
+}
+.subdivision-results button {
+  display: grid;
+  width: 100%;
+  gap: 0.125rem;
+  margin-bottom: 0.5rem;
+  text-align: left;
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+.subdivision-results strong {
+  color: var(--fg);
+  font-size: 1rem;
+}
+.mainline-chooser button[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg));
+}
+.mainline-chooser > p,
+.mainline-chooser .chooser__text p {
+  margin: 0.35rem 0;
+  font-size: 0.875rem;
+}
+.rail-hud .hud-warning {
+  color: #ffd583;
+  font-weight: 600;
+  padding-top: 4px;
+  margin-top: 4px;
+  min-height: 32px;
+}

@@ -10,12 +10,18 @@ Research code. The data are mostly 2016 vintage, not surveyed, and carry no safe
 
 | Export | Does |
 |---|---|
+| `ensureNetwork(baseUrl)` | tries intact compatible cached builds in order, then fetches online if necessary |
+| `fetchNetwork(baseUrl, manifest)` | verifies and decodes the two files once, then attempts to save them for offline use |
 | `fetchManifest(baseUrl)` | GET `<baseUrl>/manifest.json`, checks it is a national `cantre.manifest/1` |
 | `downloadSnapshot(baseUrl, manifest, onProgress?)` | refuses a `snapshotFormat` it cannot decode, GETs the snapshot and the asset-details file, checks each size and SHA-256, decodes both, then stores both under `cantre-data-<datasetVersion>` and deletes older versions |
 | `installedSnapshot()` | `{ datasetVersion, snapshotDate, bytes }` of what is stored, or `null` (reads no data file) |
-| `loadNetwork()` | re-checks the stored hashes, gunzips, calls `networkFromSnapshot`; returns `{ net, details, datasetVersion, snapshotDate, attribution, gunzipMs, decodeMs }` |
+| `loadNetwork()` | re-checks the stored hashes, gunzips, calls `networkFromSnapshot`; returns `{ net, details, datasetVersion, snapshotDate, attribution, gunzipMs, decodeMs, installed }` |
 | `removeSnapshot()` | deletes every stored version |
 | `DataClientError` | codes `MANIFEST_INVALID`, `FETCH_FAILED`, `HASH_MISMATCH`, `NOT_INSTALLED`, `UNSUPPORTED_FORMAT` |
+
+The loaded network's `installed` field identifies the verified snapshot in use, or
+`null` when the online session could not be saved. Network requests time out after
+30 seconds without progress. Each chunk of a data file restarts the timer.
 
 Each function takes an optional last argument `{ fetch, caches }` to replace the browser's, for
 tests.
