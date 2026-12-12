@@ -65,3 +65,14 @@ pipeline 0.1.1. The release subsequently passed the full suites and was deployed
 the current status at the top of [RESEARCH.md](RESEARCH.md). Physical-phone endurance,
 enlarged text and field testing remain pending. Historical test-map rows above describe
 their original milestone; the later core-HUD and follow/explore suites add coverage.
+
+## Live tracker checks, 2026-12-12
+
+The [selection contract](CORE-RAILHUD.md#live-selection-and-recovery) covers
+Auto, nearby section locks and national subdivision locks. The browser suite
+checks [selection with and without GPS](../app/e2e/railhud.spec.ts),
+[GPS retry and data recovery](../app/e2e/gps.spec.ts) and
+[network privacy](../app/e2e/privacy.spec.ts). New visits start with the
+basemap on. Tests also cover a saved off choice. See the
+[release evidence](RESEARCH.md#live-tracker-audit--2026-12-12) for the
+national simulations, live offline check and remaining field limits.
