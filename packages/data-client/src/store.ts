@@ -98,24 +98,24 @@ export async function findInstalled(
     if (!name.startsWith(CACHE_PREFIX) || excluded.has(name)) {
       continue;
     }
-    const cache = await storage.open(name);
-    const [manifestRes, snapshotRes, detailsRes] = await Promise.all([
-      cache.match(KEYS.manifest),
-      cache.match(KEYS.snapshot),
-      cache.match(KEYS.assetDetails),
-    ]);
-    if (manifestRes === undefined || snapshotRes === undefined || detailsRes === undefined) {
-      continue;
-    }
-    let manifest: Manifest;
     try {
-      manifest = parseManifest(await manifestRes.json());
+      const cache = await storage.open(name);
+      const [manifestRes, snapshotRes, detailsRes] = await Promise.all([
+        cache.match(KEYS.manifest),
+        cache.match(KEYS.snapshot),
+        cache.match(KEYS.assetDetails),
+      ]);
+      if (manifestRes === undefined || snapshotRes === undefined || detailsRes === undefined) {
+        continue;
+      }
+      const manifest = parseManifest(await manifestRes.json());
+      if (name !== cacheName(manifest.datasetVersion)) continue;
+      if (best === null || newer(manifest, best.manifest)) {
+        best = { manifest, snapshot: snapshotRes, assetDetails: detailsRes };
+      }
     } catch {
+      // An unreadable cache (open, match or manifest) does not invalidate other versions.
       continue;
-    }
-    if (excluded.has(cacheName(manifest.datasetVersion))) continue;
-    if (best === null || newer(manifest, best.manifest)) {
-      best = { manifest, snapshot: snapshotRes, assetDetails: detailsRes };
     }
   }
   return best;

@@ -186,7 +186,7 @@ test.describe('what the app keeps', () => {
   }) => {
     const needles = coordinateStrings();
     await openAndInstall(page);
-    // The service worker only takes over the page on the next load.
+    // Check that the worker still controls the page on the next load.
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
     });

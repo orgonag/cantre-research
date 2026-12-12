@@ -154,3 +154,14 @@ Source aliases and known conflicts are documented in docs/COMPANIES.md. Never tu
 Unknown into a named operator, infer current CPKC ownership from old CPR records,
 or collapse the conflicting SRCL/West Coast names. Asset companies come only from
 explicit chain/subdivision associations, never the user's selected route.
+
+## Live tracker audit (2026-12-12)
+
+[Live selection and recovery](docs/CORE-RAILHUD.md#live-selection-and-recovery)
+updates the earlier nearest-only guidance. Keep the national subdivision picker
+independent of GPS, the nearby list and company filters. Preserve separate section
+and subdivision locks. A supported Auto choice must refer to the same chain pass.
+Keep ambiguity and fallback warnings visible, including while exploring.
+The GPS watch, startup and manual data repair share one session. Retain the
+offline map-rendering check and endpoint regressions. Matching uses immutable
+geometry and stored vertex positions. Never retain a location in the bounds cache.

@@ -71,13 +71,17 @@ function toFix(position: GeoPositionLike): Fix {
     lon: position.coords.longitude,
     timestampMs: position.timestamp,
     accuracyM: position.coords.accuracy,
-    ...(heading === null ? {} : { headingDeg: heading }),
-    ...(speed === null ? {} : { speedMps: speed }),
+    // W3C Geolocation defines heading in [0, 360) degrees and speed in non-negative m/s.
+    // A device sentinel (for example -1) must never break a tie between routes.
+    ...(heading !== null && heading >= 0 && heading < 360 ? { headingDeg: heading } : {}),
+    ...(speed !== null && speed >= 0 ? { speedMps: speed } : {}),
   };
 }
 
 /**
  * Start watching the device position and feed the matcher.
+ * Pass undefined for the browser device, null for an unavailable device. A retry
+ * inherits the session's permission until the new watch actually gets a position.
  *
  * - A position becomes `{ type: 'fix', fix }`.
  * - `PERMISSION_DENIED` becomes `permission: denied`; the first position after a denial is
@@ -88,43 +92,60 @@ function toFix(position: GeoPositionLike): Fix {
  *   `onDropped` receives the running count. A fix exactly at the tolerance is kept.
  */
 export function watchFixes(
-  geo: GeoLike,
+  geo: GeoLike | null | undefined,
   nowMs: () => number,
   onEvent: (event: MatchEvent) => void,
   onDropped?: (total: number) => void,
+  initialPermission: 'granted' | 'denied' = 'granted',
 ): FixWatch {
   let dropped = 0;
-  let denied = false;
+  let denied = initialPermission === 'denied';
   let stopped = false;
 
-  const watchId = geo.watchPosition(
-    (position) => {
-      if (position.timestamp - nowMs() > MATCH_CONFIG.futureFixToleranceMs) {
-        dropped += 1;
-        onDropped?.(dropped);
-        return;
-      }
-      if (denied) {
-        denied = false;
-        onEvent({ type: 'permission', state: 'granted' });
-      }
-      onEvent({ type: 'fix', fix: toFix(position) });
-    },
-    (error) => {
-      if (error.code === PERMISSION_DENIED) {
-        denied = true;
-        onEvent({ type: 'permission', state: 'denied' });
-        return;
-      }
-      onEvent({ type: 'locationError', code: error.code === TIMEOUT ? 'TIMEOUT' : 'UNAVAILABLE' });
-    },
-    WATCH_OPTIONS,
-  );
+  const success = (position: GeoPositionLike): void => {
+    if (stopped) return;
+    if (position.timestamp - nowMs() > MATCH_CONFIG.futureFixToleranceMs) {
+      dropped += 1;
+      onDropped?.(dropped);
+      return;
+    }
+    if (denied) {
+      denied = false;
+      onEvent({ type: 'permission', state: 'granted' });
+    }
+    onEvent({ type: 'fix', fix: toFix(position) });
+  };
+  const failure = ({ code }: GeoErrorLike): void => {
+    if (stopped) return;
+    if (code === PERMISSION_DENIED) {
+      denied = true;
+      onEvent({ type: 'permission', state: 'denied' });
+      return;
+    }
+    onEvent({ type: 'locationError', code: code === TIMEOUT ? 'TIMEOUT' : 'UNAVAILABLE' });
+  };
+
+  // Either reading the site API or registering the watch can fail synchronously.
+  // Keep the map and manual lookup available even when location is blocked.
+  let device: GeoLike | null | undefined;
+  let watchId: number | undefined;
+  try {
+    device = geo === undefined ? navigator.geolocation : geo;
+    if (device) watchId = device.watchPosition(success, failure, WATCH_OPTIONS);
+    else onEvent({ type: 'locationError', code: 'UNAVAILABLE' });
+  } catch (error) {
+    if (error instanceof Error && ['SecurityError', 'NotAllowedError'].includes(error.name)) {
+      onEvent({ type: 'permission', state: 'denied' });
+    } else {
+      onEvent({ type: 'locationError', code: 'UNAVAILABLE' });
+    }
+  }
 
   const stop = (): void => {
     if (!stopped) {
       stopped = true;
-      geo.clearWatch(watchId);
+      // A browser can still deliver an already queued callback after clearWatch.
+      if (watchId !== undefined) device?.clearWatch(watchId);
     }
   };
   Object.defineProperty(stop, 'droppedFutureFixes', { get: () => dropped });

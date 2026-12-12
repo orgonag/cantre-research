@@ -2,7 +2,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import { CoreInputError } from '@cantre/core';
 import type { Fix, Lock, NetworkAsset, NetworkView, Result } from '@cantre/core';
 import { DataClientError, ensureNetwork } from '@cantre/data-client';
-import type { AssetDetails, InstalledSnapshot } from '@cantre/data-client';
+import type { AssetDetails, InstalledSnapshot, LoadedNetwork } from '@cantre/data-client';
 import { getLang, setLang, t } from '../i18n/index.js';
 import { errorCode, isFatalUncaught } from '../logic/errorCode.js';
 import { watchFixes } from '../logic/geolocation.js';
@@ -20,7 +20,7 @@ import {
 import type { ManifestResult, OfflineDeps } from '../logic/offline.js';
 import { directionTracker, present } from '../logic/present.js';
 import type { CardModel } from '../logic/present.js';
-import { mainlines } from '../logic/mainlines.js';
+import { mainlines, autoCandidate, referenceLabels, trackDistance } from '../logic/mainlines.js';
 import { MainlineChooser } from './MainlineChooser.js';
 import { activeCompany, companiesOf, companyIndex, companyLabel } from '../logic/companies.js';
 import { CompanyLayers } from './CompanyLayers.js';
@@ -116,7 +116,7 @@ function isShownLoadError(error: unknown): boolean {
 
 /**
  * The map-first app. It automatically loads verified rail data alongside the
- * geolocation watch, and re-renders the status card once a second from
+ * geolocation watch, and re-renders the status card on each fix and once a second from
  * `session.result(Date.now())`. The app is the only place the clock is read.
  *
  * Without a usable cache it fetches the hosted snapshot. Data, Settings and About are
@@ -168,8 +168,6 @@ export function App(props: {
 
   const [asyncError, setAsyncError] = useState<unknown>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
-  const phaseRef = useRef(phase);
-  phaseRef.current = phase;
   const [view, setView] = useState<View | null>(null);
   const tracker = useRef(directionTracker());
   const tickRef = useRef<(() => void) | null>(null);
@@ -179,8 +177,10 @@ export function App(props: {
   const [following, setFollowing] = useState(true);
   const [recenter, setRecenter] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  const [gpsAttempt, setGpsAttempt] = useState(0);
+  const [removal, setRemoval] = useState<'idle' | 'removing' | 'failed'>('idle');
   // A tiny empty-network session validates and retains only the latest fix during loading.
-  const liveSession = useRef(createSession(EMPTY_NETWORK, '', lockFlagIn()));
+  const [liveSession] = useState(() => createSession(EMPTY_NETWORK, '', lockFlagIn()));
   const [pins, setPins] = useState<readonly Pin[]>([]);
   const sheetOpener = useRef<HTMLElement | null>(null);
   const [screen, setScreen] = useState<Screen>('main');
@@ -216,33 +216,42 @@ export function App(props: {
     };
   }, []);
 
+  // Startup, repair and updates must all use the same session as the GPS callback.
+  // Re-evaluate the actual fix (including its original timestamp) on the new network.
+  // A prior result, direction or route lock cannot be transferred to different data.
+  const switchNetwork = (net: NetworkView, datasetVersion: string): void => {
+    const { lastFix, permission, result } = liveSession.state;
+    if (liveSession.state.datasetVersion !== datasetVersion) {
+      tickRef.current = null;
+      tracker.current = directionTracker();
+      setView(null);
+      liveSession.replaceNetwork(net, datasetVersion);
+      if (permission === 'denied') liveSession.dispatch({ type: 'permission', state: 'denied' });
+      else if (lastFix !== null) liveSession.dispatch({ type: 'fix', fix: lastFix });
+      else if (result.reasons.includes('LOCATION_UNAVAILABLE'))
+        liveSession.dispatch({ type: 'locationError', code: 'UNAVAILABLE' });
+    }
+  };
+  const activate = (loaded: LoadedNetwork): void => {
+    const { net, datasetVersion, details, snapshotDate } = loaded;
+    switchNetwork(net, datasetVersion);
+    setRemoval('idle');
+    setUpdateNotice(liveSession.state.lockClearedByUpdate);
+    setInstalled(loaded.installed);
+    setPhase({ kind: 'ready', data: { session: liveSession, net, details, snapshotDate } });
+  };
+
   // Load the installed network. Nothing installed is the first-run screen; another typed failure
   // (a damaged copy) becomes a message with a way out; anything else goes to the error boundary.
   useEffect(() => {
     let cancelled = false;
     setPhase({ kind: 'loading' });
     (load ?? (() => ensureNetwork(DATA_BASE_URL)))()
-      .then(async (loaded) => {
-        const info = await deps.installedSnapshot().catch(() => null);
+      .then((loaded) => {
         if (cancelled) {
           return;
         }
-        const session = liveSession.current;
-        const { lastFix, permission } = session.state;
-        session.replaceNetwork(loaded.net, loaded.datasetVersion);
-        session.dispatch({ type: 'permission', state: permission });
-        if (lastFix !== null && permission === 'granted')
-          session.dispatch({ type: 'fix', fix: lastFix });
-        setInstalled(info?.datasetVersion === loaded.datasetVersion ? info : null);
-        setPhase({
-          kind: 'ready',
-          data: {
-            session,
-            net: loaded.net,
-            details: loaded.details,
-            snapshotDate: loaded.snapshotDate,
-          },
-        });
+        activate(loaded);
       })
       .catch((error: unknown) => {
         if (cancelled) {
@@ -287,23 +296,28 @@ export function App(props: {
     return ASSET_KINDS.filter((kind) => present.has(kind));
   }, [data]);
 
-  // Start immediately, independently of data loading and sheets. One watch per app.
-  useEffect(() => {
-    const device = geo === undefined ? (navigator.geolocation as GeoLike | undefined) : geo;
-    const stopWatch =
-      device === undefined || device === null
-        ? null
-        : watchFixes(device, Date.now, (event) => {
-            liveSession.current.dispatch(event);
-          });
-    if (stopWatch === null) {
-      // No geolocation API in this browser: say so with the matcher's own reason.
-      liveSession.current.dispatch({ type: 'locationError', code: 'UNAVAILABLE' });
-    }
-    return () => {
-      stopWatch?.();
-    };
-  }, [geo]);
+  // Keep one watch across sheets and dataset changes. An explicit GPS retry cleans
+  // up a blocked or stalled watch before starting a fresh one. Never wait for the
+  // next clock tick to paint a fix or hide a revoked location.
+  useEffect(
+    () =>
+      watchFixes(
+        geo,
+        Date.now,
+        (event) => {
+          const nowMs = Date.now();
+          // A new fix can beat the first timer after a suspended tab resumes.
+          // Don't infer a direction from positions on opposite sides of a stale gap.
+          if (event.type === 'fix' && liveSession.result(nowMs).status === 'STALE') {
+            tracker.current = directionTracker();
+          }
+          if (liveSession.dispatch(event, nowMs) === null) tickRef.current?.();
+        },
+        undefined,
+        liveSession.state.permission,
+      ),
+    [geo, gpsAttempt, liveSession],
+  );
 
   // Recompute the card from the clock: once a second, and when the page becomes visible again,
   // so a long-backgrounded page shows STALE (historical), never an old fix as current. A change
@@ -383,40 +397,15 @@ export function App(props: {
   // current network and session untouched (Review Focus 4). An update to a new dataset version
   // keeps the session but clears any route lock, and says so (Review Focus 5, D6).
   const download = (): void => {
-    if (manifest?.kind !== 'manifest') {
+    if (manifest?.kind !== 'manifest' || removal === 'removing') {
       return;
     }
     guard(
-      runDownload(deps, manifest.manifest, dispatchOffline).then(async (loaded) => {
+      runDownload(deps, manifest.manifest, dispatchOffline).then((loaded) => {
         if (loaded === null) {
           return;
         }
-        setInstalled(await deps.installedSnapshot());
-        const current = phaseRef.current;
-        if (current.kind === 'ready') {
-          const { session } = current.data;
-          session.replaceNetwork(loaded.net, loaded.datasetVersion);
-          setUpdateNotice(session.state.lockClearedByUpdate);
-          setPhase({
-            kind: 'ready',
-            data: {
-              session,
-              net: loaded.net,
-              details: loaded.details,
-              snapshotDate: loaded.snapshotDate,
-            },
-          });
-        } else {
-          setPhase({
-            kind: 'ready',
-            data: {
-              session: createSession(loaded.net, loaded.datasetVersion, lockFlagIn()),
-              net: loaded.net,
-              details: loaded.details,
-              snapshotDate: loaded.snapshotDate,
-            },
-          });
-        }
+        activate(loaded);
       }),
     );
   };
@@ -425,11 +414,17 @@ export function App(props: {
   const remove = (): void => {
     guard(
       (async () => {
-        const current = phaseRef.current;
-        if (current.kind === 'ready') {
-          current.data.session.unlock(); // also clears the "a lock was set" flag
+        setRemoval('removing');
+        try {
+          await deps.removeSnapshot();
+        } catch {
+          // A failed deletion leaves the running network and route lock usable.
+          setRemoval('failed');
+          return;
         }
-        await deps.removeSnapshot();
+        setRemoval('idle');
+        switchNetwork(EMPTY_NETWORK, '');
+        liveSession.dismissNotice();
         setInstalled(null);
         setView(null);
         setPins([]);
@@ -458,23 +453,22 @@ export function App(props: {
   const filteredCompany = companies.find((c) => c.id === company);
   const result = view?.result;
   const live = view?.fix !== null && view?.fix !== undefined;
+  const preferred = autoCandidate(result);
   const mainlineSearch = useMemo(
-    () => (data && view?.fix ? mainlines(data.net, view.fix, result?.lock ?? null) : null),
-    [
-      data?.net,
-      view?.fix?.lat,
-      view?.fix?.lon,
-      view?.fix?.accuracyM,
-      result?.lock?.kind,
-      result?.lock && JSON.stringify(result.lock),
-    ],
+    () =>
+      data && view?.fix ? mainlines(data.net, view.fix, result?.lock ?? null, preferred) : null,
+    [data?.net, view?.fix?.lat, view?.fix?.lon, view?.fix?.accuracyM, result?.lock, preferred],
   );
+  const reference = referenceLabels(mainlineSearch, result, settings.units);
   const nearest = mainlineSearch?.selected ?? null;
   const nearestMp = nearest?.milepost?.kind === 'calibrated' ? nearest.milepost.mp : null;
   const numeric = nearestMp;
   // Strict-matcher direction belongs only to the same chain, never a different projected mainline.
   const mainlineDirection =
-    nearest && result?.chosen?.chainId && result.chosen.chainId === nearest.candidate.chainId
+    nearest &&
+    result?.chosen?.chainId &&
+    result.chosen.chainId === nearest.candidate.chainId &&
+    result.chosen.s === nearest.candidate.s
       ? view?.direction
       : null;
   const number = (n: number, digits = 0) =>
@@ -587,7 +581,7 @@ export function App(props: {
                 {mainlineDirection === 'up' ? ' ↗' : ' ↘'}
               </span>
             )}
-            {result?.lock && <span class="hud-lock"> · {t('hud.locked')}</span>}
+            {result?.lock && <span class="hud-lock"> · {reference.mode || t('hud.locked')}</span>}
           </button>
           <WakeButton />
         </div>
@@ -607,15 +601,7 @@ export function App(props: {
           aria-label={t('hud.details')}
         >
           <span class="hud-mp">{numeric !== null ? number(numeric, 3) : '—'}</span>
-          <span class="hud-caption">
-            {t(
-              nearest
-                ? result?.lock
-                  ? 'mainline.lockedCaption'
-                  : 'hud.nearestMp'
-                : 'hud.calculated',
-            )}
-          </span>
+          <span class="hud-caption">{reference.caption}</span>
         </button>
         <div class="hud-stats">
           <div>
@@ -635,18 +621,23 @@ export function App(props: {
         </div>
         {nearest && (
           <p class="hud-exploring" role="status">
-            {t('hud.trackDistance', {
-              distance: number(
-                nearest.candidate.residualM / (settings.units === 'mi' ? 1609.344 : 1000),
-                2,
-              ),
-              unit: settings.units === 'mi' ? 'mi' : 'km',
-            })}
+            {t('hud.trackDistance', trackDistance(nearest.candidate.residualM, settings.units))}
             {nearestMp === null ? ` · ${t('hud.noTrackMp')}` : ''}
             {nearest.tier === 'unverified' ? ` · ${t('mainline.unverified')}` : ''}
             <br />
-            {t(result?.lock ? 'hud.locked' : 'mainline.auto')}
+            {reference.mode}
           </p>
+        )}
+        {reference.warning && (
+          <button
+            class="hud-notice hud-warning"
+            type="button"
+            onClick={() => {
+              setScreen('route');
+            }}
+          >
+            {reference.warning}
+          </button>
         )}
         {phase.kind === 'loading' ? (
           <p class="hud-notice" role="status">
@@ -784,6 +775,7 @@ export function App(props: {
             <>
               <p>{model?.lockText}</p>
               <MainlineChooser
+                net={data?.net ?? EMPTY_NETWORK}
                 choices={mainlineSearch?.choices ?? []}
                 lock={result?.lock ?? null}
                 units={settings.units}
@@ -817,12 +809,22 @@ export function App(props: {
               <>
                 {nearest && (
                   <p>
-                    {t('hud.nearestMp')}: {nearest.candidate.subdivisionName} ·{' '}
+                    {reference.caption} · {nearest.candidate.subdivisionName} ·{' '}
                     {nearestMp === null ? t('hud.noTrackMp') : number(nearestMp, 3)}
                   </p>
                 )}
                 <StatusCard model={model} onUnlock={unlock} />
                 {result?.status === 'NO_PERMISSION' && <p>{t('hud.permission')}</p>}
+                {!live && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGpsAttempt((n) => n + 1);
+                    }}
+                  >
+                    {t('hud.retryGps')}
+                  </button>
+                )}
                 <RouteChooser
                   choices={view.model.choices}
                   conflict={view.conflict}
@@ -879,15 +881,20 @@ export function App(props: {
                 </p>
               )}
               {installed === null && data && <p>{t('hud.notSaved')}</p>}
-              <OfflineData
-                installed={installed}
-                damagedCode={phase.kind === 'unavailable' ? phase.code : null}
-                remote={manifest}
-                state={offline}
-                onUpdate={download}
-                onCheck={checkManifest}
-                onRemove={remove}
-              />
+              {removal === 'failed' && <p role="alert">{t('offline.removeFailed')}</p>}
+              {removal === 'removing' ? (
+                <p role="status">{t('offline.removing')}</p>
+              ) : (
+                <OfflineData
+                  installed={installed}
+                  damagedCode={phase.kind === 'unavailable' ? phase.code : null}
+                  remote={manifest}
+                  state={offline}
+                  onUpdate={download}
+                  onCheck={checkManifest}
+                  onRemove={remove}
+                />
+              )}
             </>
           )}
         </Sheet>

@@ -46,6 +46,28 @@ describe('createSession', () => {
     expect(s.state.ignoredFixes).toBe(1);
   });
 
+  it('recovers from a backward phone clock correction only on a fresh valid fix', () => {
+    const s = createSession(emptyNet('v1'), 'v1');
+    const beforeCorrection = T0 + 60_000;
+    s.dispatch({ type: 'fix', fix: fix(beforeCorrection) }, beforeCorrection);
+    s.lock(lockedChain);
+    expect(s.result(T0).reasons).toContain('FIX_FROM_FUTURE');
+    expect(s.dispatch({ type: 'fix', fix: fix(T0 - 16_000) }, T0)).toBe('FIX_IGNORED_OUT_OF_ORDER');
+    expect(s.dispatch({ type: 'fix', fix: { ...fix(T0), accuracyM: -1 } }, T0)).toBe(
+      'FIX_IGNORED_INVALID',
+    );
+    expect(s.result(T0).status).toBe('STALE');
+    expect(s.dispatch({ type: 'fix', fix: fix(T0) }, T0)).toBeNull();
+    expect(s.result(T0).fixAgeMs).toBe(0);
+    expect(s.state.lock).toEqual(lockedChain);
+    expect(s.state.ignoredFixes).toBe(2);
+    // A little device skew or an older callback cannot reset the ordering check.
+    expect(s.dispatch({ type: 'fix', fix: fix(T0 - 500) }, T0 - 500)).toBe(
+      'FIX_IGNORED_OUT_OF_ORDER',
+    );
+    expect(s.state.lastFixTimestampMs).toBe(T0);
+  });
+
   it('gives NO_PERMISSION after a denial', () => {
     const s = createSession(emptyNet('v1'), 'v1');
     s.dispatch({ type: 'permission', state: 'denied' });

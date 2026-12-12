@@ -271,8 +271,9 @@ ones that apply, in rule order, with no repeats. No free text. EN/FR message tex
 - A whole tile load is rejected for one bad interval, sorted `sMm` error or out-of-envelope vertex.
 - When a tile in the middle of a chain is not loaded, the loaded pieces stay separate chains
   (`id`, `id#2`) and nothing is interpolated across the gap.
-- The matcher recomputes bounds and lengths per fix and holds no spatial index; M4 owns
-  network-wide candidate search.
+- The matcher caches bounding boxes by immutable track array. It projects each fix
+  afresh and interpolates the clamped segment fraction between stored chain positions
+  in metres. This keeps a fix at a rounded vertex on its exact calibration endpoint.
 - `Result` and the state are frozen shallowly; the network view is shared, not copied.
 - No datum transform, and the 1 % compliance claim is still undefined (see Limits below).
 

@@ -25,6 +25,7 @@ import type { Bundle } from './helpers.js';
  * hash or is half-downloaded is rejected, never decoded, and the older install stays in use.
  */
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -729,11 +730,86 @@ describe('error reporting', () => {
 });
 
 describe('automatic browser startup', () => {
+  it('abandons a stalled manifest request so the app can offer Retry', async () => {
+    vi.useFakeTimers();
+    const fetch: typeof globalThis.fetch = (_url, options) =>
+      new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => {
+          reject(new Error('aborted'));
+        });
+      });
+    const pending = failure(ensureNetwork(BASE, { fetch, caches: undefined }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await pending).toMatchObject({ code: 'FETCH_FAILED' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('resets the stall timeout on progress and never installs a stalled transfer', async () => {
+    vi.useFakeTimers();
+    const caches = new FakeCacheStorage();
+    const a = bundleA();
+    const server = fakeFetch(serve(a));
+    const aborted = vi.fn();
+    const fetch: typeof globalThis.fetch = (url, options) => {
+      if (url === BASE + 'manifest.json') return server(url, options);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          setTimeout(() => {
+            controller.enqueue(a.snapshot.slice(0, 5));
+          }, 25_000);
+          options?.signal?.addEventListener('abort', () => {
+            aborted();
+            controller.error(new Error('aborted'));
+          });
+        },
+      });
+      return Promise.resolve(new Response(stream));
+    };
+    const pending = failure(ensureNetwork(BASE, { fetch, caches }));
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(aborted).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await pending).toMatchObject({ code: 'FETCH_FAILED' });
+    expect(caches.puts).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('opens a working offline copy even when another version cannot be opened', async () => {
+    const caches = new FakeCacheStorage();
+    const good = await installBundle(bundleA(), caches);
+    const broken = cacheName('unreadable');
+    await caches.open(broken);
+    const open = caches.open.bind(caches);
+    vi.spyOn(caches, 'open').mockImplementation((name) =>
+      name === broken ? Promise.reject(new Error('storage failure')) : open(name),
+    );
+    const fetch = fakeFetch({});
+    expect((await ensureNetwork(BASE, { fetch, caches })).datasetVersion).toBe(good.datasetVersion);
+    expect(fetch.requests).toEqual([]);
+  });
+
+  it('skips an unsupported cached format before decoding and tries an older copy', async () => {
+    const caches = new FakeCacheStorage();
+    const a = await installBundle(bundleA(), caches);
+    const newer = new FakeCacheStorage();
+    const b = bundleB();
+    await storeInstall(newer, parseManifest({ ...b.manifest, snapshotFormat: 2 }), {
+      snapshotGz: b.snapshot,
+      assetDetailsGz: b.assetDetails,
+    });
+    caches.adopt(newer);
+    await expect(loadNetwork({ caches })).rejects.toMatchObject({ code: 'UNSUPPORTED_FORMAT' });
+    const fetch = fakeFetch({});
+    expect((await ensureNetwork(BASE, { fetch, caches })).datasetVersion).toBe(a.datasetVersion);
+    expect(fetch.requests).toEqual([]);
+  });
+
   it('fetches and verifies on first visit, then reuses the cache without network', async () => {
     const f = fakeFetch(serve(bundleA()));
     const caches = new FakeCacheStorage();
     const loaded = await ensureNetwork(BASE, { fetch: f, caches });
     expect(loaded.net.chains.length).toBeGreaterThan(0);
+    expect(loaded.installed).toEqual(await installedSnapshot({ caches }));
     expect(f.requests).toHaveLength(3);
     const offline = fakeFetch({});
     expect((await ensureNetwork(BASE, { fetch: offline, caches })).datasetVersion).toBe(
@@ -746,9 +822,9 @@ describe('automatic browser startup', () => {
     caches.failPutAfter = 0;
     for (const storage of [undefined, caches]) {
       const f = fakeFetch(serve(bundleA()));
-      expect(
-        (await ensureNetwork(BASE, { fetch: f, caches: storage })).net.chains.length,
-      ).toBeGreaterThan(0);
+      const loaded = await ensureNetwork(BASE, { fetch: f, caches: storage });
+      expect(loaded.net.chains.length).toBeGreaterThan(0);
+      expect(loaded.installed).toBeNull();
       expect(f.requests).toHaveLength(3);
     }
   });
@@ -784,8 +860,9 @@ it('automatic startup falls back to an older intact cache when the newest is cor
   flipByte(entry.bytes);
   old.adopt(recent);
   const f = fakeFetch({});
-  expect((await ensureNetwork(BASE, { fetch: f, caches: old })).datasetVersion).toBe(
-    a.manifest.datasetVersion,
-  );
+  const loaded = await ensureNetwork(BASE, { fetch: f, caches: old });
+  expect(loaded.datasetVersion).toBe(a.manifest.datasetVersion);
+  // The offline screen must identify the usable copy, not the newer damaged one.
+  expect(loaded.installed?.datasetVersion).toBe(a.manifest.datasetVersion);
   expect(f.requests).toHaveLength(0);
 });

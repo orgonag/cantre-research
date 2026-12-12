@@ -1,6 +1,73 @@
 # Research log and unresolved decisions
 
-## Current publication status — checked 2026-10-30
+## Live tracker audit — 2026-12-12
+
+**Release checked before the changes.** The public site served the build from
+[the successful Pages run for 703fc90](https://github.com/orgonag/cantre-research/actions/runs/41172714687).
+Both national files matched the byte counts and SHA-256 values in the
+[manifest](https://orgonag.github.io/cantre-research/data/manifest.json).
+A clean browser with simulated location loaded the site, followed movement,
+kept a section lock, returned to Auto and reopened offline. This entry records
+development checks. See the Pages workflow for the subsequent release receipt.
+
+**Coverage.** The October 25 snapshot `nrwn-national-c400fd8d+cantre.0.1.1`
+includes 11 provincial and territorial packages. Summing manifest `chainKm`
+and `calibratedKm` gives 47,766.541 km of chains and 42,508.577 km with mileage
+(88.99% of included length, counting unverified calibration). This is neither
+a national completeness measure nor an accuracy score. The Main-class picker
+has 379 distinct subdivision IDs. Only 336 have at least one calibrated interval.
+Names and operators are source labels. Historical and discontinued geometry can
+appear. PEI and Nunavut are missing and Yukon has no calibrated length here.
+
+**Findings and repairs.** The old GPS display waited for a one-second timer,
+manual recovery after a failed download could detach the counter from the watch,
+and the first offline reload could lack the map library. Tests now cover those
+cases, permission recovery, a failed removal, a paused clock and selection
+without a fix. The picker can lock a subdivision across sections without changing
+identities at a crossing. The [selection contract](CORE-RAILHUD.md#live-selection-and-recovery)
+describes motion evidence, fallback warnings and offline limits.
+
+**Calibration replay.** Of 2,768 interval ends, 2,675 coincide exactly with
+a stored vertex position. Projecting that vertex onto its own chain in 703fc90
+produced a different along-chain position at 1,392 ends. Rounding to millimetres
+in the snapshot and then adding an independently computed distance lost usable
+mileage at 691 ends. Interpolating between the stored vertex positions eliminated
+all 1,392 discrepancies and all 691 missing readings in this replay. One shared
+endpoint still has different source labels. The existing later-interval rule
+applies. The 93 other ends are outside this particular check.
+
+Reproduce on a local site layout after building the calculation package.
+
+```sh
+npm run build -w @cantre/core
+node scripts/check-endpoints.mjs build/site/data
+```
+
+The script verifies snapshot identity, length and SHA-256 and prints aggregate
+counts only. The test checks internal consistency on known chains. It cannot
+establish whether an unknown phone position belongs to any of them.
+
+**Calculation speed.** On the same dataset, a local Node 26.13 ARM64 run
+alternated old and new implementations after 20 warm-up fixes. Each case used
+60 simulated fixes one second apart with 5 m reported accuracy. Movement followed
+the calibrated chain with the most vertices from its midpoint at 20 m/s.
+Times in milliseconds cover the matcher reducer, current result and mainline
+projection per fix. They exclude startup, network, GPS delivery and rendering.
+
+| Case | Previous median | Revised median | Previous p95 | Revised p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Moving in Auto | 12.65 | 8.11 | 22.00 | 20.05 |
+| Same movement with a subdivision lock | 14.16 | 7.76 | 16.42 | 9.38 |
+
+**Local verification.** Lint, formatting, type checks, builds, package import,
+710 Vitest checks, 290 Playwright checks and 407 Python tests passed. The browser
+suite included desktop and two phone layouts on Chromium and the core flows on
+macOS WebKit. Two Saskatchewan builds with different hash seeds were identical
+and the generated browser fixture matched the committed files. No physical
+device, sustained field journey, independent survey or operational use was
+validated.
+
+## Publication status — checked 2026-10-30
 
 The public app includes PR #20, merged as
 `b8fa7826acd59c454308febac1c7e1d29feaa072` on October 30 Saskatchewan time.

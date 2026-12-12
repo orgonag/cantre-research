@@ -29,6 +29,28 @@ const CANADA_CENTER: [number, number] = [-96, 56];
 const CANADA_ZOOM = 3;
 /** How long the basemap style may take before the map falls back to the plain background. */
 const BASEMAP_TIMEOUT_MS = 10_000;
+// On a first visit, give the new worker up to one second to start caching map files.
+// An unavailable worker must not prevent map use. GPS and rail-data startup run separately.
+const FIRST_WORKER_WAIT_MS = 1000;
+
+async function waitForMapCache(): Promise<void> {
+  try {
+    if (!('serviceWorker' in navigator) || navigator.serviceWorker.controller) return;
+    const workers = navigator.serviceWorker;
+    await new Promise<void>((resolve) => {
+      const finish = (): void => {
+        clearTimeout(timer);
+        workers.removeEventListener('controllerchange', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, FIRST_WORKER_WAIT_MS);
+      workers.addEventListener('controllerchange', finish);
+    });
+  } catch {
+    // Storage policies can deny even the serviceWorker getter.
+  }
+}
+
 /** Zoom for a fix or a found location (about a 5 km view). */
 const CLOSE_ZOOM = 12;
 
@@ -206,6 +228,9 @@ export function MapView(props: {
     const life = { cancelled: false };
     void (async () => {
       try {
+        // The worker can only retain imports it sees. A later offline visit otherwise
+        // has the app shell and data but cannot draw rail geometry or the position dot.
+        await waitForMapCache();
         const [maplibre, worker] = await Promise.all([
           import('maplibre-gl'),
           import('maplibre-gl/dist/maplibre-gl.css'),

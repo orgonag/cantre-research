@@ -23,8 +23,9 @@ export type SessionState = MatchState & {
 export type Session = {
   /** The current state; a new object after every change. */
   readonly state: SessionState;
-  /** Apply an event. Returns why a fix was ignored, or null. `lock`/`unlock` events work too. */
-  dispatch(event: MatchEvent): MatchReason | null;
+  /** Apply an event. Pass the device clock (epoch ms) on live fixes to recover from a clock
+   * correction. Returns why a fix was ignored, or null. */
+  dispatch(event: MatchEvent, nowMs?: number): MatchReason | null;
   /** The result at `nowMs` (epoch ms): a fix older than the stale limit reads as `STALE`. */
   result(nowMs: number): Result;
   lock(lock: Lock): void;
@@ -72,14 +73,29 @@ export function createSession(
     }
   };
 
-  const apply = (event: MatchEvent): MatchReason | null => {
+  const apply = (event: MatchEvent, nowMs?: number): MatchReason | null => {
     if (event.type === 'lock') {
       clearedByUpdate = false; // a new choice replaces the notice
     }
-    const { state, ignored } = reduce(match, event);
-    match = state;
+    let outcome = reduce(match, event);
+    // After a backwards clock correction the previous timestamp may now be well
+    // in the future (R20). Only restart ordering if a validated fix is fresh on
+    // the new clock. Drop continuity but preserve permission, lock and diagnostics.
+    // Both age bounds are in epoch milliseconds and match currentResult exactly.
+    if (
+      outcome.ignored === 'FIX_IGNORED_OUT_OF_ORDER' &&
+      event.type === 'fix' &&
+      nowMs !== undefined &&
+      match.lastFixTimestampMs !== null &&
+      match.lastFixTimestampMs - nowMs > match.cfg.futureFixToleranceMs &&
+      event.fix.timestampMs - nowMs <= match.cfg.futureFixToleranceMs &&
+      nowMs - event.fix.timestampMs <= match.cfg.staleAfterMs
+    ) {
+      outcome = reduce({ ...match, lastFixTimestampMs: null, previous: null }, event);
+    }
+    match = outcome.state;
     changed();
-    return ignored;
+    return outcome.ignored;
   };
 
   return {

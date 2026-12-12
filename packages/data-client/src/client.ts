@@ -4,7 +4,7 @@ import { DataClientError, errorText } from './errors.js';
 import { parseManifest } from './manifest.js';
 import type { FileRef, Manifest } from './manifest.js';
 import { cacheName, findInstalled, install, readFiles, removeAll } from './store.js';
-import type { CacheStorageLike, InstalledFiles } from './store.js';
+import type { CacheStorageLike, Installed, InstalledFiles } from './store.js';
 
 /**
  * Downloads, verifies, caches and loads the national snapshot (M4 decision D1).
@@ -53,6 +53,8 @@ export type InstalledSnapshot = {
 export type LoadedNetwork = {
   readonly net: NetworkView;
   readonly details: AssetDetails;
+  /** The verified copy actually used at load time, or null for an in-memory-only session. */
+  readonly installed: InstalledSnapshot | null;
   readonly datasetVersion: string;
   readonly snapshotDate: string;
   readonly attribution: string;
@@ -101,17 +103,40 @@ function urlFor(baseUrl: string, path: string): string {
   }
 }
 
-async function get(env: ClientEnv, url: string): Promise<Response> {
-  let res: Response;
+// A dead link can hang after the headers or partway through the national download. Allow
+// 30 seconds of inactivity, not 30 seconds for the entire file on a slow cellular link.
+const STALL_MS = 30_000;
+
+async function get<T>(
+  env: ClientEnv,
+  url: string,
+  read: (res: Response, progress: () => void) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const progress = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      controller.abort();
+    }, STALL_MS);
+  };
+  progress();
   try {
-    res = await env.fetch(url, REQUEST_INIT);
+    const res = await env.fetch(url, { ...REQUEST_INIT, signal: controller.signal });
+    if (!res.ok) {
+      throw new DataClientError('FETCH_FAILED', `the server answered ${String(res.status)}`);
+    }
+    progress();
+    return await read(res, progress);
   } catch (e) {
+    if (controller.signal.aborted) {
+      throw new DataClientError('FETCH_FAILED', 'the download stalled');
+    }
+    if (e instanceof DataClientError) throw e;
     throw new DataClientError('FETCH_FAILED', `request failed: ${errorText(e)}`);
+  } finally {
+    clearTimeout(timer);
   }
-  if (!res.ok) {
-    throw new DataClientError('FETCH_FAILED', `the server answered ${String(res.status)}`);
-  }
-  return res;
 }
 
 /**
@@ -119,14 +144,16 @@ async function get(env: ClientEnv, url: string): Promise<Response> {
  * Throws `FETCH_FAILED` (no answer, or not a success status) or `MANIFEST_INVALID`.
  */
 export async function fetchManifest(baseUrl: string, env?: Partial<ClientEnv>): Promise<Manifest> {
-  const res = await get(envOf(env), urlFor(baseUrl, 'manifest.json'));
-  let json: unknown;
-  try {
-    json = await res.json();
-  } catch {
-    throw new DataClientError('MANIFEST_INVALID', 'manifest: not valid JSON');
-  }
-  return parseManifest(json);
+  return get(envOf(env), urlFor(baseUrl, 'manifest.json'), async (res) => {
+    let json: unknown;
+    try {
+      json = await res.json();
+    } catch (e) {
+      if (!(e instanceof SyntaxError)) throw e;
+      throw new DataClientError('MANIFEST_INVALID', 'manifest: not valid JSON');
+    }
+    return parseManifest(json);
+  });
 }
 
 /**
@@ -211,10 +238,47 @@ async function verify(bytes: Uint8Array, ref: FileRef): Promise<void> {
   }
 }
 
+function requireSupportedFormat(manifest: Manifest): void {
+  if (manifest.snapshotFormat !== SNAPSHOT_FORMAT_VERSION) {
+    throw new DataClientError(
+      'UNSUPPORTED_FORMAT',
+      `snapshot format ${String(manifest.snapshotFormat)} is not supported (this app reads ${String(SNAPSHOT_FORMAT_VERSION)})`,
+    );
+  }
+}
+
+/** The first visit and an explicit update share the same checks and timeout policy. */
+async function fetchFiles(
+  env: ClientEnv,
+  baseUrl: string,
+  manifest: Manifest,
+  onProgress?: (p: DownloadProgress) => void,
+): Promise<InstalledFiles> {
+  const totalBytes = manifest.snapshot.gzipBytes + manifest.assetDetails.gzipBytes;
+  let receivedBytes = 0;
+  const fetchOne = async (file: 'snapshot' | 'assetDetails'): Promise<Uint8Array> => {
+    const ref = manifest[file];
+    const bytes = await get(env, urlFor(baseUrl, ref.path), (res, progress) =>
+      readBody(res, ref, (n) => {
+        if (n > 0) progress();
+        receivedBytes += n;
+        onProgress?.({ file, receivedBytes, totalBytes });
+      }),
+    );
+    await verify(bytes, ref);
+    return bytes;
+  };
+  return {
+    snapshotGz: await fetchOne('snapshot'),
+    assetDetailsGz: await fetchOne('assetDetails'),
+  };
+}
+
 /** True when two manifests describe the same build: same version, date and file hashes. */
 function sameBuild(a: Manifest, b: Manifest): boolean {
   return (
     a.datasetVersion === b.datasetVersion &&
+    a.snapshotFormat === b.snapshotFormat &&
     a.snapshotDate === b.snapshotDate &&
     a.snapshot.sha256 === b.snapshot.sha256 &&
     a.assetDetails.sha256 === b.assetDetails.sha256
@@ -273,33 +337,13 @@ export async function downloadSnapshot(
   onProgress?: (p: DownloadProgress) => void,
   env?: Partial<ClientEnv>,
 ): Promise<void> {
-  if (manifest.snapshotFormat !== SNAPSHOT_FORMAT_VERSION) {
-    throw new DataClientError(
-      'UNSUPPORTED_FORMAT',
-      `snapshot format ${String(manifest.snapshotFormat)} is not supported (this app reads ${String(SNAPSHOT_FORMAT_VERSION)})`,
-    );
-  }
+  requireSupportedFormat(manifest);
   const e = envOf(env);
   const storage = storageOf(e);
   if (await alreadyInstalled(storage, manifest)) {
     return;
   }
-  const totalBytes = manifest.snapshot.gzipBytes + manifest.assetDetails.gzipBytes;
-  let receivedBytes = 0;
-  const fetchOne = async (file: 'snapshot' | 'assetDetails'): Promise<Uint8Array> => {
-    const ref = manifest[file];
-    const res = await get(e, urlFor(baseUrl, ref.path));
-    const bytes = await readBody(res, ref, (n) => {
-      receivedBytes += n;
-      onProgress?.({ file, receivedBytes, totalBytes });
-    });
-    await verify(bytes, ref);
-    return bytes;
-  };
-  const files: InstalledFiles = {
-    snapshotGz: await fetchOne('snapshot'),
-    assetDetailsGz: await fetchOne('assetDetails'),
-  };
+  const files = await fetchFiles(e, baseUrl, manifest, onProgress);
   await decodeFiles(manifest, files); // throws INVALID_SNAPSHOT before anything is stored
   await install(storage, manifest, files);
 }
@@ -311,26 +355,19 @@ export async function fetchNetwork(
   manifest: Manifest,
   env?: Partial<ClientEnv>,
 ): Promise<LoadedNetwork> {
-  if (manifest.snapshotFormat !== SNAPSHOT_FORMAT_VERSION) {
-    throw new DataClientError('UNSUPPORTED_FORMAT', 'unsupported snapshot format');
-  }
+  requireSupportedFormat(manifest);
   const e = envOf(env);
-  const fetchOne = async (ref: FileRef): Promise<Uint8Array> => {
-    const bytes = await readBody(await get(e, urlFor(baseUrl, ref.path)), ref, () => {});
-    await verify(bytes, ref);
-    return bytes;
-  };
-  const files = {
-    snapshotGz: await fetchOne(manifest.snapshot),
-    assetDetailsGz: await fetchOne(manifest.assetDetails),
-  };
+  const files = await fetchFiles(e, baseUrl, manifest);
   const loaded = await decodeFiles(manifest, files);
   try {
-    if (e.caches !== undefined) await install(e.caches, manifest, files);
+    if (e.caches !== undefined) {
+      await install(e.caches, manifest, files);
+      return { ...loaded, installed: installationInfo(manifest) };
+    }
   } catch {
     // Quota/blocked storage cannot discard a usable in-memory network.
   }
-  return loaded;
+  return { ...loaded, installed: null };
 }
 
 /** Reuse a verified local snapshot; automatically repair an absent/unusable cache online.
@@ -351,10 +388,7 @@ export async function ensureNetwork(
     }
     if (candidate === null) break;
     try {
-      const files = await readFiles(candidate);
-      await verify(files.snapshotGz, candidate.manifest.snapshot);
-      await verify(files.assetDetailsGz, candidate.manifest.assetDetails);
-      return await decodeFiles(candidate.manifest, files);
+      return await loadInstalled(candidate);
     } catch (error) {
       if (!(error instanceof DataClientError) && !(error instanceof CoreInputError)) throw error;
       excluded.add(cacheName(candidate.manifest.datasetVersion));
@@ -372,10 +406,10 @@ export async function installedSnapshot(
     return null;
   }
   const found = await findInstalled(e.caches);
-  if (found === null) {
-    return null;
-  }
-  const { manifest } = found;
+  return found === null ? null : installationInfo(found.manifest);
+}
+
+function installationInfo(manifest: Manifest): InstalledSnapshot {
   return {
     datasetVersion: manifest.datasetVersion,
     snapshotDate: manifest.snapshotDate,
@@ -439,7 +473,10 @@ function parseDetails(json: unknown): AssetDetails {
  * and parses the asset details. `decodeMs` is the time inside `networkFromSnapshot`; `gunzipMs`
  * the unzip. Errors: `CoreInputError('INVALID_SNAPSHOT')`.
  */
-async function decodeFiles(manifest: Manifest, files: InstalledFiles): Promise<LoadedNetwork> {
+async function decodeFiles(
+  manifest: Manifest,
+  files: InstalledFiles,
+): Promise<Omit<LoadedNetwork, 'installed'>> {
   const g0 = performance.now();
   const bytes = await gunzip(files.snapshotGz);
   const gunzipMs = performance.now() - g0;
@@ -479,7 +516,7 @@ async function decodeFiles(manifest: Manifest, files: InstalledFiles): Promise<L
  * (a damaged cache entry is `HASH_MISMATCH` and is never decoded), then decodes them as
  * `decodeFiles` does. Nothing is downloaded.
  *
- * Errors: `NOT_INSTALLED`; `HASH_MISMATCH`; `CoreInputError('INVALID_SNAPSHOT')` for bytes that
+ * Errors: `NOT_INSTALLED`; `UNSUPPORTED_FORMAT`; `HASH_MISMATCH`; `CoreInputError('INVALID_SNAPSHOT')` for bytes that
  * hash correctly but do not decode (possible only when the app's decoder changed after the
  * install, because `downloadSnapshot` decodes before storing), or a snapshot whose
  * `datasetVersion` differs from the manifest's (the manifest says which build the files belong
@@ -492,11 +529,17 @@ export async function loadNetwork(env?: Partial<ClientEnv>): Promise<LoadedNetwo
   if (installed === null) {
     throw new DataClientError('NOT_INSTALLED', 'no snapshot is installed');
   }
+  return loadInstalled(installed);
+}
+
+async function loadInstalled(installed: Installed): Promise<LoadedNetwork> {
   const { manifest } = installed;
+  requireSupportedFormat(manifest);
   const files = await readFiles(installed);
   await verify(files.snapshotGz, manifest.snapshot);
   await verify(files.assetDetailsGz, manifest.assetDetails);
-  return decodeFiles(manifest, files);
+  const loaded = await decodeFiles(manifest, files);
+  return { ...loaded, installed: installationInfo(manifest) };
 }
 
 /** The one `SubtleCrypto` method used (the DOM `SubtleCrypto` type is not in this package's libs). */

@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { fromLocalM } from '@cantre/core';
-import { mainlines } from '../../src/logic/mainlines.js';
+import { createSession } from '../../src/logic/session.js';
+import {
+  mainlineSubdivisions,
+  referenceLabels,
+  trackDistance,
+  filterSubdivisions,
+  autoCandidate,
+  mainlines,
+} from '../../src/logic/mainlines.js';
 import { chain, interval, net, ORIGIN } from './netfixture.js';
 const a = chain('a', 's1', 'First', 0, 1000, 328);
 const b = chain('b', 's2', 'Second', 0, 1000, 422);
@@ -134,5 +142,138 @@ describe('nearest usable mainline and explicit alternatives', () => {
       null,
     );
     expect(found.choices).toHaveLength(3);
+  });
+});
+
+describe('automatic reference and subdivision selection', () => {
+  const near = chain('near', 'first', 'Lac Bleu', 0, 1000, 1);
+  const parallel = chain('parallel', 'other', 'Lac Bleu', 0, 1000, 5);
+  const n = net({
+    coverage: [{ south: 49, west: -101, north: 51, east: -99 }],
+    chains: [near, parallel],
+    intervals: [near, parallel].map(({ id }, i) =>
+      interval(id, id, [
+        [0, i * 10],
+        [1000, i * 10 + 1],
+      ]),
+    ),
+  });
+
+  it('uses the strict match to resolve a near tie while preserving the closest geometry and locks', () => {
+    const session = createSession(n, 'v1');
+    const update = (y: number, timestampMs: number) => {
+      const fix = { ...point(500, y), timestampMs };
+      session.dispatch({ type: 'fix', fix });
+      return session.result(timestampMs);
+    };
+    expect(update(25, 100).status).toBe('AMBIGUOUS_ROUTE');
+    // The previous fix has to identify a single route before continuity can resolve the tie.
+    const curving = net({
+      ...n,
+      chains: [
+        chain('near', 'first', 'Lac Bleu', 0, 1000, -5),
+        chain('parallel', 'other', 'Lac Bleu', 0, 1000, 10),
+      ],
+    });
+    const tracker = createSession(curving, 'v1');
+    tracker.dispatch({ type: 'fix', fix: { ...point(500, 12), timestampMs: 200 } });
+    tracker.dispatch({ type: 'fix', fix: { ...point(), timestampMs: 300 } });
+    const result = tracker.result(300);
+    expect(result.reasons).toContain('CONTINUITY');
+    const match = autoCandidate(result);
+    const auto = mainlines(curving, point(), null, match);
+    expect(auto.selected?.key).toBe('parallel');
+    expect(referenceLabels(auto, result, 'mi').mode).toContain('Recent movement');
+    expect(auto.choices[0]?.key).toBe('near');
+    expect(
+      mainlines(curving, point(), { kind: 'subdivision', subdivisionNid: 'first' }, match).selected
+        ?.key,
+    ).toBe('near');
+    expect(autoCandidate(tracker.result(20000))).toBeNull();
+    expect(autoCandidate(update(0, 400))).toBeNull();
+    expect(autoCandidate({ ...result, reasons: ['CONTINUITY_HOLD'] })).toBeNull();
+  });
+
+  it('distinguishes a moving heading from a stationary compass at intersecting tracks', () => {
+    const across = { ...parallel, pts: [-500, 0, 500].map((y) => point(505, y)) };
+    const network = { ...n, chains: [near, across] };
+    const fix = { ...point(), timestampMs: 123, headingDeg: 0 };
+    function match(speedMps: number) {
+      const session = createSession(network, 'v1');
+      session.dispatch({ type: 'fix', fix: { ...fix, speedMps } });
+      const result = session.result(123);
+      const found = mainlines(network, fix, null, autoCandidate(result));
+      return { key: found.selected?.key, ...referenceLabels(found, result, 'mi') };
+    }
+    expect(match(0)).toMatchObject({
+      key: 'near',
+      caption: 'REFERENCE MILEPOST',
+      warning: 'Route uncertain · Choose route',
+    });
+    expect(match(15)).toMatchObject({
+      key: 'parallel',
+      mode: 'Auto · Direction of travel',
+      warning: '',
+    });
+    expect(trackDistance(5, 'mi')).toEqual({ distance: '16', unit: 'ft' });
+    expect(trackDistance(5, 'km')).toEqual({ distance: '5', unit: 'm' });
+  });
+
+  it('explains a nearer mainline without mileage or missing coverage', () => {
+    const session = createSession(sample, 'v1');
+    const fix = { ...point(500, 422), timestampMs: 100 };
+    session.dispatch({ type: 'fix', fix });
+    const found = mainlines(sample, fix, null);
+    const labels = referenceLabels(found, session.result(100), 'km');
+    expect(labels.warning).toContain('Second (0 m)');
+    expect(labels.warning).toContain('Outside mapped coverage');
+    expect(labels.mode).toContain('nearest available mileage');
+  });
+
+  it('does not use a farther pass or an uncalibrated chain as a preferred milepost', () => {
+    const candidate = mainlines(n, point(), null).choices[1]?.candidate;
+    if (!candidate) throw new Error('Missing parallel candidate');
+    expect(mainlines(n, point(), null, { ...candidate, s: 800 }).selected?.key).toBe('near');
+    expect(
+      mainlines({ ...n, intervals: n.intervals.slice(0, 1) }, point(), null, candidate).selected
+        ?.key,
+    ).toBe('near');
+  });
+
+  it('a subdivision lock follows the closest section of that identity only, even across a gap', () => {
+    const network = {
+      ...n,
+      chains: [near, parallel, chain('next', 'first', 'Lac Bleu', 2000, 3000, 20)],
+    };
+    const lock = { kind: 'subdivision', subdivisionNid: 'first' } as const;
+    expect(mainlines(network, point(), lock).selected?.key).toBe('near');
+    const next = mainlines(network, point(2500), lock);
+    expect(next.selected?.key).toBe('next');
+    expect(next.selected?.milepost).toBeNull();
+    expect(mainlines(network, point(1500), lock).selected?.candidate.residualM).toBeGreaterThan(
+      499,
+    );
+  });
+
+  it('the catalogue disambiguates names and includes uncalibrated mains but excludes siding-only subdivisions', () => {
+    const network = {
+      ...n,
+      segments: [
+        spur,
+        {
+          ...spur,
+          key: 'unlinked',
+          trackClass: 'Main',
+          subdivisionNid: 'u',
+          subdivisionName: 'Rivière-Est',
+        },
+      ],
+    };
+    const entries = mainlineSubdivisions(network);
+    expect(entries.map((x) => x.nid)).toEqual(['first', 'other', 'u']);
+    expect(new Set(entries.map((x) => x.label)).size).toBe(3);
+    expect(entries.find((x) => x.nid === 'u')?.hasMileage).toBe(false);
+    expect(filterSubdivisions(entries, ' RIVIERE   est ').map((x) => x.nid)).toEqual(['u']);
+    expect(filterSubdivisions(entries, 'bleu cn')).toHaveLength(2);
   });
 });

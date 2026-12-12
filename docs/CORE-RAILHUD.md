@@ -16,12 +16,11 @@ its data impact and verification are recorded in RESEARCH.md.
   decimals, not a precision claim), supported direction, device speed and GPS accuracy.
   Unknown values are dashes. MP remains in railway miles even when display distances
   and speed use kilometres.
-- Tap the subdivision to choose from nearby mainlines, with distance and calculated
-  mileage (or unavailable) shown for each. Auto chooses the nearest mainline whose
-  closest projection has usable calibration. Spurs, sidings, yards and rapid transit
-  do not replace it. A manual selection stays locked even without mileage; Auto is
-  the explicit return to automatic selection. Stale GPS clears the current reading.
-  The original strict match and its conflicts remain in Position details.
+- Tap the route to compare nearby mainlines or search all mainline subdivisions.
+  See [live selection](#live-selection-and-recovery) for the Auto policy. Spurs,
+  sidings, yards and rapid transit cannot replace a mainline. A manual selection
+  stays locked even without mileage. Auto explicitly returns to automatic selection.
+  Stale GPS clears the reading. Position details shows the strict match and reasons.
 - Initial mode follows GPS. Dragging pauses follow; a new fix never resumes it. Recenter
   restores follow without resetting the user's zoom. Search fits its result and pauses
   follow. The main HUD always refers to GPS, not a map tap or search result.
@@ -85,6 +84,40 @@ accuracy remain unverified. No matcher/index rewrite was justified by this sampl
   frontend; deployment remains an explicit separate action through the existing workflow.
 - Preserve the previous deployment/data artifacts for rollback. No production data or
   deployed site was changed by this branch.
+
+## Live selection and recovery
+
+The December 2026 update refines the earlier nearest-mainline contract below.
+
+- A fresh fix updates the HUD immediately. The one-second clock and resume listener
+  still expire old fixes. Retry GPS replaces the old watch. A fresh valid reading
+  after a backwards clock correction restarts ordering without carrying direction
+  or recent movement across the jump. The existing lock survives.
+- Search uses published identities, including duplicate-name context. The picker
+  can set a subdivision lock before GPS is available. It never creates a reading
+  from a search. The nearest section of the same subdivision may change as the
+  user moves. Choosing a nearby chain instead fixes that chain. A gap stays a gap.
+- Auto can prefer a unique calibrated match from the strict matcher, including
+  heading or continuity, only on the same chain and nearest pass. A temporary
+  hold against contradictory position evidence cannot steer the counter. Otherwise,
+  use the closest Main-class geometry with usable mileage, or the closest mainline
+  without mileage if none qualify. Show distance separately from device accuracy.
+- The counter warns about unresolved routes or tracks, unsupported locks, missing
+  coverage and nearer lines lacking mileage. A geometric reference can still be
+  displayed. It does not identify which track the person occupies.
+- For the reference search the initial radius is 10 km, then 40 km, followed by
+  25% increments until calibration or exhaustion. Smaller steps avoid projecting
+  most of the network in one pass on remote fixes. Up to eight alternatives from
+  the search area and the selected line are shown. A lock searches outside the
+  local area only within its own identity. These radii do not change the strict
+  matcher's experimental thresholds.
+- Each verified load reports the snapshot actually used. A damaged, incompatible
+  or inaccessible cache may be skipped. A stalled network transfer times out after
+  30 seconds of inactivity. Applying another dataset clears a lock with a notice
+  and re-evaluates the original timestamped fix. Failed removal preserves the session.
+- The first map import allows up to one second for worker activation. The worker
+  caches same-origin map resources as they load. A late worker, storage restrictions
+  or eviction can still prevent later offline use. Basemap tiles remain uncached.
 
 ## Phone follow-up contract
 
