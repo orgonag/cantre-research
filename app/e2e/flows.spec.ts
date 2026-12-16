@@ -250,12 +250,15 @@ test.describe('find a location, language, units', () => {
   test('find by subdivision and milepost works without GPS and drops a pin on the map', async ({
     page,
   }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'geolocation', { value: undefined });
+    });
     await openAndInstall(page);
     await openScreen(page, 'Find a location');
     const find = page.locator('section.find');
-    await find.getByLabel('Subdivision').selectOption({ label: 'Alpha (CN)' });
-    await find.getByLabel('Milepost (miles)').fill('12');
-    await find.getByRole('button', { name: 'Find' }).click();
+    const query = find.getByRole('searchbox', { name: 'Search subdivisions or coordinates' });
+    const show = find.getByRole('button', { name: 'Show on map' });
+    await query.fill('Alpha 12');
     const pin = find.locator('.find__result li');
     await expect(pin).toHaveCount(1);
     await expect(pin).toContainText(
@@ -263,30 +266,114 @@ test.describe('find a location, language, units', () => {
     );
     await expect(find).toContainText('not surveyed, and not a GPS position');
 
-    // A milepost outside the calibrated ranges gives a message, not a guessed position.
-    await find.getByLabel('Milepost (miles)').fill('500');
-    await find.getByRole('button', { name: 'Find' }).click();
+    // Editing the query invalidates the old pin immediately, including its map action.
+    await query.fill('Alpha 500');
     await expect(find.locator('.find__result')).toContainText('Positions are never guessed');
     await expect(pin).toHaveCount(0);
-
-    await find.getByLabel('Milepost (miles)').fill('12');
-    await find.getByRole('button', { name: 'Find' }).click();
-    await find.getByRole('button', { name: 'Show on map' }).click();
+    await expect(show).toHaveCount(0);
+    await query.fill('Delta 32');
+    await expect(find.locator('.find__result')).toContainText('between MP 31.26 and MP 33.00');
+    await expect(show).toHaveCount(0);
+    await query.fill('Alpha MP 12');
+    await show.click();
     await expect(page.locator('.hud-recenter')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.map-preview')).toContainText('MP 12.00');
     await expect(page.locator('.map__canvas canvas')).toBeVisible();
     await expect(page.locator('.map__status')).toHaveCount(0);
-    // The pin is drawn at the centre of the map (the view was fitted to it).
-    await expect
-      .poll(async () =>
-        countColour(
-          page.context(),
-          await page.locator('.map__canvas').screenshot(),
-          TRACK_RGB,
-          24,
-          { x: 0.45, y: 0.45, w: 0.1, h: 0.1 },
-        ),
-      )
-      .toBeGreaterThan(0);
+    // The fitted point is centred in the map area left by the controls.
+    // Count the orange pin, not the red track or its translucent casing.
+    const map = page.locator('.map__canvas');
+    const { width, height } = await map.evaluate((el) => ({
+      width: el.clientWidth,
+      height: el.clientHeight,
+    }));
+    const pinPixels = async () =>
+      countColour(page.context(), await map.screenshot({ scale: 'css' }), [176, 58, 0], 8, {
+        x: 0.5 - 39 / width,
+        y: 0.5 - 91.5 / height,
+        w: 48 / width,
+        h: 48 / height,
+      });
+    await expect.poll(pinPixels).toBeGreaterThan(40);
+    await page.locator('.clear-preview').click();
+    await expect(page.locator('.map-preview')).toHaveCount(0);
+    await expect.poll(pinPixels).toBe(0);
+  });
+
+  test('whole subdivision search works without mileage and accepts an optional MP on calibrated lines', async ({
+    page,
+  }) => {
+    await openApp(page);
+    const quick = page.locator('.quick-find');
+    const query = page.locator('.find').getByRole('searchbox');
+    const preview = page.locator('.map-preview');
+    await quick.click();
+    await query.fill('Eta');
+    const mapOnly = page.locator('.find__options button').filter({ hasText: /^Eta/ });
+    await expect(mapOnly).toContainText('Map only');
+    await mapOnly.click();
+    await expect(preview).toContainText('Eta (CN)');
+    await expect(preview.locator('input')).toHaveCount(0);
+    await expect(page.locator('.hud-lock')).toHaveCount(0);
+    await page.locator('.clear-preview').click();
+    await quick.click();
+    await query.fill('alpha cn');
+    await page.locator('.find__options button').click();
+    await expect(preview).toContainText('Subdivision map');
+    await expect(preview).toContainText('Alpha (CN)');
+    const milepost = preview.locator('form input');
+    await milepost.fill('500');
+    await milepost.press('Enter');
+    await expect(query).toHaveValue('Alpha 500');
+    await expect(page.locator('.find__result')).toContainText('Positions are never guessed');
+    await closeSheet(page);
+    await milepost.fill('11.5');
+    await milepost.press('Enter');
+    await expect(preview).toContainText('MP 11.50');
+    await expect(page.locator('.hud-lock')).toHaveCount(0);
+  });
+
+  test('a pasted point is separate from the live fix and invalid coordinates clear the map action', async ({
+    page,
+  }) => {
+    await openApp(page);
+    await expect(page.locator('.hud-mp')).toHaveText(/11\.9\d{2}/);
+    await page.locator('.quick-find').click();
+    const find = page.locator('.find');
+    const query = find.getByRole('searchbox');
+    await query.fill('52.1, -105.85');
+    await expect(find.locator('.find__result')).toContainText('Border East');
+    await expect(find.locator('.find__result')).toContainText('Unverified reference points');
+    await query.fill('-105.85, 52.1');
+    await expect(find.locator('.find__result')).toContainText('latitude first');
+    await expect(find.locator('.find__go')).toHaveCount(0);
+    await query.fill('52.1 -105.85');
+    await find.locator('.find__go').click();
+    await expect(page.locator('.map-preview')).toContainText('Map coordinates');
+    await expect(page.locator('.map-preview')).toContainText('-105.85');
+    await expect(page.locator('.hud-recenter')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('.hud-mp')).toHaveText(/11\.9\d{2}/);
+    await expect(page.locator('.hud-lock')).toHaveCount(0);
+  });
+
+  test('search and resuming GPS preserve the explicit subdivision lock', async ({ page }) => {
+    await openApp(page);
+    await page.locator('.hud-route').click();
+    await page.locator('#subdivision-query').fill('Alpha');
+    await page.locator('.subdivision-results button').click();
+    await expect(page.locator('.hud-lock')).toContainText('Subdivision locked');
+    await page.locator('.quick-find').click();
+    await page.locator('.find').getByRole('searchbox').fill('Border East 201.06');
+    await expect(page.locator('.find__result')).toContainText('Unverified reference points');
+    await page.locator('.find__go').click();
+    await expect(page.locator('.map-preview')).toContainText('Border East');
+    await expect(page.locator('.map-preview')).toContainText('Unverified reference points');
+    await expect(page.locator('.hud-recenter')).toHaveAttribute('aria-pressed', 'false');
+    await page.locator('.hud-recenter').click();
+    await expect(page.locator('.hud-recenter')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.map-preview')).toHaveCount(0);
+    await expect(page.locator('.hud-lock')).toContainText('Subdivision locked');
+    await expect(page.locator('.hud-route')).toContainText('Alpha');
   });
 
   test('switching to French shows the French text for the visible status', async ({

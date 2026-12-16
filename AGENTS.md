@@ -93,7 +93,8 @@ assertion or treat emulation as physical iPhone validation.
 
 ## Phone follow-up (2026-10-26)
 
-Keep the capped HUD centered with auto inline margins; test narrow phones and wide screens.
+Follow the [current HUD layout](docs/CORE-RAILHUD.md#map-search-and-live-position)
+on narrow phones, short landscape windows and wide screens.
 The mainline HUD lookup expands beyond the strict matcher's radius and selects the
 nearest Main-class chain with usable mileage; spurs/sidings/yards cannot hide it.
 Keep uncalibrated mainlines selectable, label unverified reference points, and retain
@@ -166,3 +167,11 @@ Keep ambiguity and fallback warnings visible, including while exploring.
 The GPS watch, startup and manual data repair share one session. Retain the
 offline map-rendering check and endpoint regressions. Matching uses immutable
 geometry and stored vertex positions. Never retain a location in the bounds cache.
+
+## Map search and startup
+
+Follow the [map search contract](docs/CORE-RAILHUD.md#map-search-and-live-position).
+Keep search destinations separate from the GPS fix and route locks. Check whole
+subdivisions, duplicate names, mileage gaps, coordinate entry and company filters
+without GPS. Preserve the [startup sequence](docs/CORE-RAILHUD.md#data-and-hosting)
+and test detail-only retry without installing a partial cache.

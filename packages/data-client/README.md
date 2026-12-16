@@ -10,8 +10,8 @@ Research code. The data are mostly 2016 vintage, not surveyed, and carry no safe
 
 | Export | Does |
 |---|---|
-| `ensureNetwork(baseUrl)` | tries intact compatible cached builds in order, then fetches online if necessary |
-| `fetchNetwork(baseUrl, manifest)` | verifies and decodes the two files once, then attempts to save them for offline use |
+| `ensureNetwork(baseUrl, env?, hooks?)` | tries intact compatible cached builds in order, then fetches online if necessary |
+| `fetchNetwork(baseUrl, manifest, env?, hooks?)` | verifies and decodes the two files once, then attempts to save them for offline use |
 | `fetchManifest(baseUrl)` | GET `<baseUrl>/manifest.json`, checks it is a national `cantre.manifest/1` |
 | `downloadSnapshot(baseUrl, manifest, onProgress?)` | refuses a `snapshotFormat` it cannot decode, GETs the snapshot and the asset-details file, checks each size and SHA-256, decodes both, then stores both under `cantre-data-<datasetVersion>` and deletes older versions |
 | `installedSnapshot()` | `{ datasetVersion, snapshotDate, bytes }` of what is stored, or `null` (reads no data file) |
@@ -23,8 +23,27 @@ The loaded network's `installed` field identifies the verified snapshot in use, 
 `null` when the online session could not be saved. Network requests time out after
 30 seconds without progress. Each chunk of a data file restarts the timer.
 
-Each function takes an optional last argument `{ fetch, caches }` to replace the browser's, for
-tests.
+The optional environment `{ fetch, caches }` supplies test doubles for browser services.
+
+### Using the map while asset details load
+
+On a download, `hooks.onProgress` reports cumulative compressed bytes across both files.
+`hooks.onTracks` receives the rail network after size, hash, decoding and dataset identity
+checks, before the client requests the asset details. The app can use that network for
+GPS matching and subdivision searches. This first result has `details: {}` and
+`installed: null`. Wait for the promise to resolve before displaying full source
+attributes or reporting that offline data was saved. The complete result reuses the
+same network object.
+
+If the details fail to download or validate after `onTracks`, the client calls
+`hooks.onDetailsFailed(retry)` once before the promise rejects. Callers can keep
+using the verified tracks in memory. Each `await retry()` requests only the details
+from the original manifest and repeats all checks on them. Run one retry at a time.
+Discard the retry function on success or when changing sessions so the compressed
+snapshot can be released. The client never installs a partial build.
+
+On a cache hit, `ensureNetwork` verifies both stored files and returns the complete
+result without invoking any callbacks.
 
 ## Guarantees
 

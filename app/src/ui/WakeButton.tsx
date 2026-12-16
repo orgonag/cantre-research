@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { Icon } from './Icon.js';
 import { t } from '../i18n/index.js';
 
 /** The lit state describes a held browser lock, not just a user's request. */
@@ -66,7 +67,7 @@ export function WakeButton() {
           }
         }}
       >
-        ☼
+        <Icon name="sun" />
       </button>
       {failed && (
         <span class="visually-hidden" role="status">

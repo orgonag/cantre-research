@@ -28,6 +28,17 @@ describe('visible map assets', () => {
       ),
     ).toEqual(['1']);
   });
+  it('resolves companies after clipping to the viewport but before the marker limit', () => {
+    const input = Array.from({ length: 101 }, (_, i) => asset(i));
+    input.push({ ...asset(101), at: { lat: 60, lon: -106 } });
+    const checked: string[] = [];
+    const result = visibleAssets(input, ASSET_KINDS, asset(0).at, bounds, (item) => {
+      checked.push(item.id);
+      return item.id === '100';
+    });
+    expect(checked).not.toContain('101');
+    expect(result.map((item) => item.id)).toEqual(['100']);
+  });
   it('changes the ordering with the exploration center', () => {
     expect(
       visibleAssets([asset(0), asset(100)], ASSET_KINDS, asset(100).at, bounds).map((a) => a.id),

@@ -193,9 +193,11 @@ for (const scheme of ['light', 'dark'] as const) {
       await openAndInstall(page);
       await openScreen(page, 'Find a location');
       const find = page.locator('section.find');
-      await find.getByLabel('Subdivision').selectOption({ label: 'Alpha (CN)' });
-      await find.getByLabel('Milepost (miles)').fill('12');
-      await find.getByRole('button', { name: 'Find' }).click();
+      const query = find.getByRole('searchbox', { name: 'Search subdivisions or coordinates' });
+      await query.fill('Alpha');
+      await expect(find.locator('.find__options button')).toHaveCount(1);
+      await check(page);
+      await query.fill('Alpha 12');
       await expect(find.locator('.find__result li')).toHaveCount(1);
       await find.getByRole('button', { name: 'Show on map' }).click();
       await expect(page.locator('.map__canvas canvas')).toBeVisible();

@@ -4,8 +4,8 @@
 
 A free, open-source research web app for exploring Canadian railway locations using
 public data. CANTRE can show a calculated milepost relative to a nearby or selected
-mainline, look up a subdivision and milepost, and show the source details of mapped
-crossings and bridges.
+mainline, highlight a subdivision, find a milepost or coordinates, and show the
+source details of mapped crossings and bridges.
 
 **[Open CANTRE](https://orgonag.github.io/cantre-research/)** ·
 [Quick guide](docs/QUICK-START.md) · [Data and licences](docs/DATA-LICENSES.md) ·
@@ -16,33 +16,36 @@ licence. The app runs in the browser, with no account or app installation requir
 
 ## What you can try
 
+- Tap **Find subdivision or milepost** at the top of the map. Enter a name or
+  railway to see a whole subdivision, add a milepost or paste latitude and
+  longitude in decimal degrees. You can do all three without GPS. The map marks
+  search results in orange. Multiple locations and missing mileage are explained.
 - Open the site and allow location if you want the live GPS counter. The national
   railway data loads automatically (about 14 MB). **Auto** uses proximity and can
   resolve close choices using direction of travel and recent movement. A warning
-  flags uncertain routes and closer lines that lack mileage.
+  flags uncertain routes, distant projections and closer lines that lack mileage.
 - Tap the route name to compare nearby sections or **Search subdivisions** by
   name or railway. **Browse all** also works without GPS. Lock a subdivision to
   follow its closest mapped mainline section, or choose one nearby section to
   keep it fixed. Choose **Auto** to unlock. A fresh fix is required for a reading.
 - Pan the map and tap an asset to inspect its public source details. GPS processing
-  continues while the camera is exploring; **Follow me** returns the camera to GPS.
-- Use **Menu → Find a location** to search by subdivision and milepost without GPS.
-  A result is dataset-derived. Missing calibration gives no result, rather than an
-  extrapolated position.
+  continues in the compact counter as you explore. **Follow me** returns to the
+  blue GPS dot. Searching leaves the GPS route lock unchanged.
 - Use **Layers** to filter by railway company, see the company colour legend,
   choose crossing/bridge layers and control the roads-and-places basemap.
   Company labels follow the public source; filtering leaves the GPS counter and
   selected mainline unchanged. See [company display](docs/COMPANIES.md).
-  Previously cached app and rail data can support later offline use; background map
-  tiles are not cached by CANTRE.
+- The site hosts its own snapshot of the public railway data. The browser
+  verifies and saves a copy when storage is available. Search and GPS run
+  locally. **Menu → Data and sources** checks for updates. A saved app and
+  rail data can work offline. The background map needs a connection.
 
 ## Research status and limits
 
-The [December 12 release](docs/RESEARCH.md#live-tracker-audit--2026-12-12)
-includes automatic route selection, a searchable subdivision list and offline
-recovery. The [live site](https://orgonag.github.io/cantre-research/) was checked
-with simulated GPS. Independent field validation, the formal evaluation report
-and the methods publication remain unfinished.
+See the [research log](docs/RESEARCH.md) for the map and search checks and
+[December 12 release](docs/RESEARCH.md#live-tracker-audit--2026-12-12).
+Browser checks use simulated GPS. Independent field validation, the formal
+evaluation report and the methods publication remain unfinished.
 
 Mileposts are **calculated, not surveyed**. The mainline counter is a geometric
 reference, including when the device is away from track; it does not establish which

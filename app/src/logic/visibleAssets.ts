@@ -19,6 +19,7 @@ export function visibleAssets(
   kinds: readonly AssetKind[],
   center: LatLon,
   bounds: ViewBounds,
+  matchesCompany?: (asset: NetworkAsset) => boolean,
 ): readonly NetworkAsset[] {
   const rad = Math.PI / 180;
   const rank = (p: LatLon) =>
@@ -34,7 +35,9 @@ export function visibleAssets(
         a.at.lat <= bounds.north &&
         (bounds.west <= bounds.east
           ? a.at.lon >= bounds.west && a.at.lon <= bounds.east
-          : a.at.lon >= bounds.west || a.at.lon <= bounds.east),
+          : a.at.lon >= bounds.west || a.at.lon <= bounds.east) &&
+        // Resolve company associations only for on-screen candidates, before the cap.
+        (!matchesCompany || matchesCompany(a)),
     )
     .map((a) => ({ a, rank: rank(a.at) }))
     .sort((a, b) => a.rank - b.rank || a.a.id.localeCompare(b.a.id))

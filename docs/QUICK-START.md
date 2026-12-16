@@ -1,55 +1,84 @@
 # Try CANTRE
 
-[Open the app](https://orgonag.github.io/cantre-research/). It runs in your browser;
-no account or app installation is required. The first visit automatically loads
-about 14 MB of public railway data.
-
-## Updating a cached copy
-
-If the route menu has no **Search subdivisions** field, open CANTRE online
-and let it finish loading. Close all CANTRE tabs and installed app windows,
-wait a few seconds and reopen the site. A pending app update can then take
-effect. Keep the saved rail data. Reopening starts in **Auto**, so select
-your subdivision again if needed.
+[Open CANTRE](https://orgonag.github.io/cantre-research/) in your browser. It's free
+and needs no account or installation. Use **Find subdivision or milepost** at the
+top of the map to explore. Allow location if you want to follow your own position.
 
 ## Explore without GPS
 
-1. Open **Menu → Find a location**.
-2. Choose the subdivision and enter a milepost in railway miles. Similar names can
-   refer to different subdivisions; use the operator and extra context shown.
-3. Select **Find**, then **Show on map** if a calibrated result is available.
-4. Pan or zoom, then tap a crossing or bridge for that asset's source details.
-   Close its panel or tap another asset to continue exploring.
+Tap **Find subdivision or milepost** and try any of these searches. The names,
+numbers and coordinates below are invented examples of the input format.
 
-A search result is calculated from the dataset. It is not your GPS location or a
-surveyed coordinate. No result means the loaded calibration cannot support that
-lookup; CANTRE does not guess outside known ranges. A missing asset is not proof
-that no asset exists.
+- **Find a subdivision** by typing part of a name or railway. Check the operator and location
+  if names repeat. Tap the result to frame the whole subdivision with an orange
+  outline. **Map only** means there is mapped track but no calculated mileage.
+- **Find a milepost** by entering a name and railway milepost together, such as `Valley 12.5`.
+  Choose the subdivision if needed, check the matching locations and tap
+  **Show on map**. Orange rings mark the results. If you already have a subdivision
+  open, enter the milepost in **Optional MP** and tap **Go to MP**.
+- **Find a point** by pasting decimal degrees in latitude, longitude order, such as
+  `52.1, -106.2`. Include the minus sign for west. Check the nearby track
+  information and tap **Show on map** to mark the point.
+
+Several tracks can share a milepost. A gap means the data cannot support that
+lookup. Choose **View subdivision** to explore the mapped track. If a company
+filter hides part of the route, use **Layers → All companies**.
+
+Pan or zoom, then tap a crossing or bridge for its source details. Close the panel
+or tap another asset to keep exploring. Tap elsewhere to check a map point.
+A missing marker does not establish that an asset is absent.
+
+Searching moves the map and leaves your GPS route choice alone. The **×** on the
+search result clears it. **Follow me** returns to a fresh GPS position.
 
 ## Use the GPS counter
 
 1. Allow the site's location request if you want location-based readings.
-2. Wait for a fresh GPS fix and the rail data. **Auto** starts with proximity.
+2. The blue dot shows your device's fresh GPS fix. It can appear before the track
+   data finishes loading. Once the tracks are ready, check the compact counter
+   at the bottom of the map or on the left in a wide, short window.
+   **Auto** starts with proximity.
    Direction of travel and recent movement can help distinguish nearby mainlines.
-   A **Reference milepost** can be a projection onto a farther line with mileage.
-   Read the distance and any warning before using the number.
+   A **Reference MP** can be a projection onto a farther line with mileage.
+   Check the distance and any warning. **GPS live** describes the device fix.
 3. Tap the route name. **Search subdivisions** accepts names and railways, including
    names typed without accents. **Browse all** shows mainline subdivisions even
    without GPS. Check the operator and location when names repeat.
 4. Choose **Lock subdivision** to follow the nearest mapped section within that
-   subdivision. Choosing a nearby section instead keeps that particular section
-   fixed. Neither choice changes the GPS fix. If mileage runs out, the lock stays.
+   subdivision. **Lock section** keeps one nearby section fixed. Neither choice
+   changes the GPS fix. If mileage runs out, the lock stays.
    Choose **Auto** to unlock.
 5. Pan the map to explore. The compact counter continues to refer to GPS, while the
    map camera moves independently. **Follow me** restores camera following.
-6. If GPS is blocked or stale, check the site's location permission, tap the
-   milepost and choose **Retry GPS**. Wait for a fresh fix before reading again.
+6. If GPS is blocked or stale, check the site's location permission and choose
+   **Retry GPS**. Wait for a fresh fix before reading again.
 
 The nearest/selected-mainline reading is a geometric projection, including from
 positions away from track. It does not identify the track you occupy. GPS accuracy
 and distance from track are separate quantities. Missing or stale GPS makes the
 current reading unavailable. **Position details** contains the stricter matcher
 result and diagnostics. Reloading clears a route lock with a notice.
+
+## Loading and offline use
+
+CANTRE hosts a copy of the public rail network. The first visit loads about
+14 MB of compressed rail data. The browser checks and reuses its saved copy on
+later visits. GPS updates and searches never query the original data providers.
+Choose **Menu → Data and sources** to check for a newer snapshot.
+
+You can search and follow as soon as CANTRE verifies the tracks. Crossing and bridge details can
+finish later. If **Asset details unavailable** appears, **Retry** requests only
+those details. Both files must pass verification before CANTRE can save an
+offline copy. Browser storage may still be unavailable.
+
+If the map cannot load, milepost searches still give text results with coordinates.
+
+## Updating a cached copy
+
+If you see an older layout, open CANTRE online and let it finish loading. Close
+all CANTRE tabs and installed app windows, wait a few seconds and reopen the
+site to apply any pending update. Keep the saved rail data. Reopening starts
+in **Auto**, so select your subdivision again if needed.
 
 ## Layers, sources and privacy
 
@@ -74,7 +103,7 @@ result and diagnostics. Reloading clears a route lock with a notice.
 - Previously cached app and railway data can support offline use. The basemap is
   not cached by CANTRE, and browser cache availability varies.
 
-## What this release establishes
+## Limits
 
 The app and public-data processing have automated tests. Independent field accuracy,
 physical-device endurance and a formal evaluation report remain unverified or

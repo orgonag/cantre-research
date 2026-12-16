@@ -64,6 +64,17 @@ export type LoadedNetwork = {
   readonly decodeMs: number;
 };
 
+/** A cached load returns the complete result directly. These callbacks apply only to downloads. */
+export type StartupHooks = {
+  /** Verified rail geometry and calibration, before the detail request. No offline copy yet. */
+  readonly onTracks?: (loaded: LoadedNetwork) => void;
+  /** Cumulative compressed bytes received across the two national files. */
+  readonly onProgress?: (progress: DownloadProgress) => void;
+  /** After onTracks, a failed detail request or decode leaves a retry for this build.
+   * Release it after success or on leaving the session to free the compressed snapshot. */
+  readonly onDetailsFailed?: (retry: () => Promise<LoadedNetwork>) => void;
+};
+
 const REQUEST_INIT: RequestInit = {
   method: 'GET',
   cache: 'no-cache', // revalidate, so a rebuilt file is seen
@@ -247,16 +258,17 @@ function requireSupportedFormat(manifest: Manifest): void {
   }
 }
 
-/** The first visit and an explicit update share the same checks and timeout policy. */
-async function fetchFiles(
+/** The first visit, retries and explicit updates share the same checks and timeout policy. */
+function fileDownloader(
   env: ClientEnv,
   baseUrl: string,
   manifest: Manifest,
   onProgress?: (p: DownloadProgress) => void,
-): Promise<InstalledFiles> {
+) {
   const totalBytes = manifest.snapshot.gzipBytes + manifest.assetDetails.gzipBytes;
-  let receivedBytes = 0;
-  const fetchOne = async (file: 'snapshot' | 'assetDetails'): Promise<Uint8Array> => {
+  return async (file: DownloadProgress['file']): Promise<Uint8Array> => {
+    // A retry starts from the verified snapshot, not the bytes of any failed attempt.
+    let receivedBytes = file === 'snapshot' ? 0 : manifest.snapshot.gzipBytes;
     const ref = manifest[file];
     const bytes = await get(env, urlFor(baseUrl, ref.path), (res, progress) =>
       readBody(res, ref, (n) => {
@@ -267,10 +279,6 @@ async function fetchFiles(
     );
     await verify(bytes, ref);
     return bytes;
-  };
-  return {
-    snapshotGz: await fetchOne('snapshot'),
-    assetDetailsGz: await fetchOne('assetDetails'),
   };
 }
 
@@ -343,7 +351,11 @@ export async function downloadSnapshot(
   if (await alreadyInstalled(storage, manifest)) {
     return;
   }
-  const files = await fetchFiles(e, baseUrl, manifest, onProgress);
+  const fetchOne = fileDownloader(e, baseUrl, manifest, onProgress);
+  const files = {
+    snapshotGz: await fetchOne('snapshot'),
+    assetDetailsGz: await fetchOne('assetDetails'),
+  };
   await decodeFiles(manifest, files); // throws INVALID_SNAPSHOT before anything is stored
   await install(storage, manifest, files);
 }
@@ -354,27 +366,49 @@ export async function fetchNetwork(
   baseUrl: string,
   manifest: Manifest,
   env?: Partial<ClientEnv>,
+  hooks?: StartupHooks,
 ): Promise<LoadedNetwork> {
   requireSupportedFormat(manifest);
   const e = envOf(env);
-  const files = await fetchFiles(e, baseUrl, manifest);
-  const loaded = await decodeFiles(manifest, files);
-  try {
-    if (e.caches !== undefined) {
-      await install(e.caches, manifest, files);
-      return { ...loaded, installed: installationInfo(manifest) };
-    }
-  } catch {
-    // Quota/blocked storage cannot discard a usable in-memory network.
+  const fetchOne = fileDownloader(e, baseUrl, manifest, hooks?.onProgress);
+  const snapshotGz = await fetchOne('snapshot');
+  // GPS matching and subdivision lookup need only the verified, version-checked snapshot.
+  // Without a callback the original path still verifies both files before decoding either.
+  let tracks: DecodedTracks | undefined;
+  if (hooks?.onTracks) {
+    tracks = await decodeTracks(manifest, snapshotGz);
+    hooks.onTracks({ ...tracks, details: {}, installed: null });
   }
-  return { ...loaded, installed: null };
+  // Every attempt uses the original manifest and geometry. Only a failed detail load
+  // can hand this closure to the caller. Successful results hold no compressed bytes.
+  const finish = async (): Promise<LoadedNetwork> => {
+    const files = { snapshotGz, assetDetailsGz: await fetchOne('assetDetails') };
+    const loaded = await decodeFiles(manifest, files, tracks);
+    try {
+      if (e.caches !== undefined) {
+        await install(e.caches, manifest, files);
+        return { ...loaded, installed: installationInfo(manifest) };
+      }
+    } catch {
+      // Quota/blocked storage cannot discard a usable in-memory network.
+    }
+    return { ...loaded, installed: null };
+  };
+  try {
+    return await finish();
+  } catch (error) {
+    if (tracks) hooks?.onDetailsFailed?.(finish);
+    throw error;
+  }
 }
 
-/** Reuse a verified local snapshot; automatically repair an absent/unusable cache online.
- * The active session owns this result: no background hot-swapping of route identities. */
+/** Reuse a verified local snapshot or repair an absent/unusable cache online. On a
+ * download, callers may use the verified tracks while asset details load. A detail
+ * failure still rejects this promise and leaves the verified tracks in memory only. */
 export async function ensureNetwork(
   baseUrl: string,
   env?: Partial<ClientEnv>,
+  hooks?: StartupHooks,
 ): Promise<LoadedNetwork> {
   const e = envOf(env);
   const excluded = new Set<string>();
@@ -394,7 +428,7 @@ export async function ensureNetwork(
       excluded.add(cacheName(candidate.manifest.datasetVersion));
     }
   }
-  return fetchNetwork(baseUrl, await fetchManifest(baseUrl, env), env);
+  return fetchNetwork(baseUrl, await fetchManifest(baseUrl, env), env, hooks);
 }
 
 /** What is installed (dataset version, date, stored size), or null. Reads no data file. */
@@ -467,18 +501,12 @@ function parseDetails(json: unknown): AssetDetails {
   return json as AssetDetails;
 }
 
-/**
- * Decodes a verified pair of files: gunzips the snapshot with `DecompressionStream('gzip')`,
- * calls `networkFromSnapshot`, checks that the snapshot's `datasetVersion` is the manifest's,
- * and parses the asset details. `decodeMs` is the time inside `networkFromSnapshot`; `gunzipMs`
- * the unzip. Errors: `CoreInputError('INVALID_SNAPSHOT')`.
- */
-async function decodeFiles(
-  manifest: Manifest,
-  files: InstalledFiles,
-): Promise<Omit<LoadedNetwork, 'installed'>> {
+type DecodedTracks = Omit<LoadedNetwork, 'installed' | 'details'>;
+
+/** Decode only hash-verified bytes and check the embedded version before exposing geometry. */
+async function decodeTracks(manifest: Manifest, snapshotGz: Uint8Array): Promise<DecodedTracks> {
   const g0 = performance.now();
-  const bytes = await gunzip(files.snapshotGz);
+  const bytes = await gunzip(snapshotGz);
   const gunzipMs = performance.now() - g0;
   const t0 = performance.now();
   const net = networkFromSnapshot(bytes);
@@ -489,6 +517,23 @@ async function decodeFiles(
       `byte 0: snapshot datasetVersion '${net.datasetVersion}' differs from the manifest's '${manifest.datasetVersion}'`,
     );
   }
+  return {
+    net,
+    datasetVersion: manifest.datasetVersion,
+    snapshotDate: manifest.snapshotDate,
+    attribution: manifest.attribution,
+    gunzipMs,
+    decodeMs,
+  };
+}
+
+/** Decode a verified pair once, including a full schema check of the asset details. */
+async function decodeFiles(
+  manifest: Manifest,
+  files: InstalledFiles,
+  earlyTracks?: DecodedTracks,
+): Promise<Omit<LoadedNetwork, 'installed'>> {
+  const tracks = earlyTracks ?? (await decodeTracks(manifest, files.snapshotGz));
   let detailsJson: unknown;
   try {
     detailsJson = JSON.parse(
@@ -500,15 +545,7 @@ async function decodeFiles(
     }
     throw new CoreInputError('INVALID_SNAPSHOT', 'byte 0: asset-details: not valid JSON');
   }
-  return {
-    net,
-    details: parseDetails(detailsJson),
-    datasetVersion: manifest.datasetVersion,
-    snapshotDate: manifest.snapshotDate,
-    attribution: manifest.attribution,
-    gunzipMs,
-    decodeMs,
-  };
+  return { ...tracks, details: parseDetails(detailsJson) };
 }
 
 /**

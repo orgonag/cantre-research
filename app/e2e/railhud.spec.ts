@@ -196,9 +196,14 @@ test('drag pauses follow, new fixes do not resume it, recenter restores it', asy
   await expect(canvas).toBeVisible();
   const box = await canvas.boundingBox();
   if (!box) throw new Error('no map');
-  await page.mouse.move(box.width * 0.5, box.height * 0.7);
+  // Drag the exposed map, clear of the lower row of controls in portrait.
+  const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  expect(
+    await canvas.evaluate((el, at) => document.elementFromPoint(at.x, at.y) === el, start),
+  ).toBe(true);
+  await page.mouse.move(start.x, start.y);
   await page.mouse.down();
-  await page.mouse.move(box.width * 0.7, box.height * 0.8, { steps: 8 });
+  await page.mouse.move(start.x + box.width * 0.2, start.y + box.height * 0.1, { steps: 8 });
   await page.mouse.up();
   await expect(page.locator('.hud-recenter')).toHaveAttribute('aria-pressed', 'false');
   await context.setGeolocation(PLACES.secondProvince);
@@ -337,6 +342,12 @@ test('controls remain reachable in narrow and landscape layouts and sheets resto
     await expect(page.locator('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'Menu', exact: true })).toBeFocused();
+    const centreClear = await page.evaluate(
+      () =>
+        document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('.map__canvas') !==
+        null,
+    );
+    expect(centreClear).toBe(true);
     const controls = await page.locator('.hud-controls').boundingBox();
     expect(controls).not.toBeNull();
     expect((controls?.y ?? 0) + (controls?.height ?? 0)).toBeLessThan(viewport.height);
@@ -363,7 +374,8 @@ test('far from track still shows nearest route and milepost, then clears on stal
 }) => {
   await context.setGeolocation({ ...PLACES.chain, latitude: PLACES.chain.latitude - 0.029 });
   await openApp(page);
-  await expect(page.locator('.hud-caption')).toHaveText('NEAREST MAINLINE MILEPOST');
+  await expect(page.locator('.hud-caption')).toHaveText('REFERENCE MILEPOST');
+  await expect(page.locator('.hud-warning')).toContainText('No close track match');
   await expect(page.locator('.hud-mp')).not.toHaveText('—');
   await expect(page.locator('.hud-exploring').filter({ hasText: 'from mainline' })).toBeVisible();
   await page.clock.install();

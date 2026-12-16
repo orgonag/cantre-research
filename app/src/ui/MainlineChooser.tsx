@@ -130,7 +130,7 @@ export function MainlineChooser(props: {
                   ) : (
                     <button
                       type="button"
-                      aria-pressed={option.selected}
+                      aria-pressed={option.selected && props.lock?.kind === 'chain'}
                       aria-label={t('route.chooseAria', {
                         subdivision: c.subdivisionName,
                         operator: c.operator,
@@ -139,7 +139,11 @@ export function MainlineChooser(props: {
                         props.onChoose({ kind: 'chain', chainId: base });
                       }}
                     >
-                      {t(option.selected ? 'mainline.selected' : 'route.choose')}
+                      {t(
+                        option.selected && props.lock?.kind === 'chain'
+                          ? 'mainline.selected'
+                          : 'hud.lockSection',
+                      )}
                     </button>
                   )}
                 </li>

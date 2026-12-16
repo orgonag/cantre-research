@@ -3,8 +3,13 @@ import { distanceM } from '@cantre/core';
 import { setLang } from '../../src/i18n/index.js';
 import {
   BASEMAP_STYLE_URL,
+  assetPoints,
   attributionOf,
   cantreLayers,
+  destinationBounds,
+  destinationFiltered,
+  destinationPadding,
+  destinationPins,
   displayDataOf,
   offlineStyle,
   pinsData,
@@ -51,16 +56,27 @@ describe('displayDataOf', () => {
     const { tracks } = displayDataOf(sample);
     expect(tracks.features).toHaveLength(2);
     const first = tracks.features[0];
-    expect(first?.properties).toMatchObject({ kind: 'chain', companyIds: ['CN'], shared: false });
+    expect(first?.properties).toMatchObject({
+      kind: 'chain',
+      subdivisionNid: 'sub-a',
+      companyIds: ['CN'],
+      shared: false,
+    });
     expect(first?.geometry).toEqual({
       type: 'LineString',
       coordinates: c1.pts.map((p) => [p.lon, p.lat]),
     });
-    expect(tracks.features[1]?.properties).toMatchObject({ kind: 'other', companyIds: ['CN'] });
+    expect(tracks.features[1]?.properties).toMatchObject({
+      kind: 'other',
+      subdivisionNid: 'sub-a',
+      companyIds: ['CN'],
+    });
   });
 
-  it('draws assets as points with their id and kind', () => {
-    const { assets } = displayDataOf(sample);
+  it('only builds GeoJSON points for visible assets, never a national point cache', () => {
+    expect(displayDataOf(sample)).not.toHaveProperty('assets');
+    expect(assetPoints(sample, []).features).toEqual([]);
+    const assets = assetPoints(sample, sample.assets);
     expect(assets.features).toHaveLength(1);
     expect(assets.features[0]?.properties).toMatchObject({
       id: 'as1',
@@ -92,7 +108,88 @@ describe('displayDataOf', () => {
   it('gives empty collections for an empty network', () => {
     const d = displayDataOf(net());
     expect(d.tracks.features).toEqual([]);
-    expect(d.assets.features).toEqual([]);
+  });
+});
+
+describe('map destinations', () => {
+  const option = { nid: 'sub-a', name: 'Alpha Sub', label: 'Alpha Sub (CN)' };
+  const overview = { kind: 'subdivision', option } as const;
+  const distant = { ...chain('c2', 'sub-a', 'Alpha Sub', 5000, 6000, -100), operators: ['CPR'] };
+  const network = net({
+    ...sample,
+    chains: [c1, distant, chain('duplicate', 'other', 'Alpha Sub', 10000, 11000)],
+  });
+
+  it('fits every piece by subdivision ID, even uncalibrated segments, without joining gaps', () => {
+    const bounds = destinationBounds(network, overview);
+    expect(bounds).toEqual([
+      [ORIGIN.lon, distant.pts[0]?.lat],
+      [distant.pts[2]?.lon, 50.001],
+    ]);
+    expect(destinationBounds(net(), overview)).toBeNull();
+    expect(destinationPins(overview)).toEqual([]);
+    expect(destinationPins(null)).toEqual([]);
+    expect(destinationFiltered(network, overview, '')).toBe(false);
+    expect(destinationFiltered(network, overview, 'CN')).toBe(true);
+    expect(destinationFiltered(sample, overview, 'CN')).toBe(false);
+    expect(destinationFiltered(net({ segments: sample.segments }), overview, 'CPR')).toBe(true);
+  });
+
+  it('fits a coordinate without rail data and makes a search ring independent of GPS', () => {
+    const destination = { kind: 'coordinates', at: ORIGIN } as const;
+    expect(destinationBounds(net(), destination)).toEqual([
+      [-100, 50],
+      [-100, 50],
+    ]);
+    expect(pinsData(destinationPins(destination)).features[0]?.geometry).toEqual({
+      type: 'Point',
+      coordinates: [-100, 50],
+    });
+    expect(destinationFiltered(network, destination, 'CPR')).toBe(false);
+    expect(destinationFiltered(network, null, 'CPR')).toBe(false);
+  });
+
+  it('fits every matching milepost rather than the whole subdivision or the first pin', () => {
+    const withMp = net({
+      ...network,
+      intervals: [
+        interval('i1', 'c1', [
+          [0, 10],
+          [2000, 12],
+        ]),
+        interval('i2', 'c2', [
+          [5000, 10],
+          [6000, 12],
+        ]),
+      ],
+    });
+    const found = findBySubdivision(withMp, option.nid, 11);
+    if (found.kind !== 'pins') throw new Error('expected two matches');
+    const destination = { kind: 'milepost', option, mp: 11, pins: found.pins } as const;
+    expect(destinationPins(destination)).toHaveLength(2);
+    expect(destinationBounds(withMp, destination)).toEqual([
+      [found.pins[0]?.at.lon, found.pins[1]?.at.lat],
+      [found.pins[1]?.at.lon, found.pins[0]?.at.lat],
+    ]);
+    expect(destinationFiltered(withMp, destination, 'CN')).toBe(true);
+    expect(
+      destinationFiltered(withMp, { ...destination, pins: found.pins.slice(0, 1) }, 'CN'),
+    ).toBe(false);
+  });
+
+  it('leaves space for the phone card, side panel and a usable map even in short windows', () => {
+    expect(destinationPadding(390, 844)).toMatchObject({ top: 90, bottom: 225 });
+    expect(destinationPadding(1200, 900)).toMatchObject({ top: 90, bottom: 225 });
+    for (const [width, height] of [
+      [640, 360],
+      [844, 390],
+    ] as const) {
+      const { left, right } = destinationPadding(width, height);
+      expect(left).toBeGreaterThan(310);
+      expect(left + right).toBeLessThan(width);
+    }
+    const tiny = destinationPadding(500, 300);
+    expect(tiny.top + tiny.bottom).toBeLessThan(300);
   });
 });
 

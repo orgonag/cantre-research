@@ -214,6 +214,7 @@ export function referenceLabels(
     closest.key !== selected.key &&
     closest.milepost?.kind !== 'calibrated';
   const warnings: string[] = [];
+  if (result.status === 'OFF_NETWORK') warnings.push(t('hud.offNetwork'));
   if (result.status === 'LOCK_CONFLICT') warnings.push(t('mainline.conflict'));
   if (result.status === 'AMBIGUOUS_ROUTE') warnings.push(t('mainline.uncertain'));
   if (result.status === 'MATCHED_SUBDIVISION') warnings.push(t('mainline.multiTrack'));

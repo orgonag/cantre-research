@@ -1,12 +1,12 @@
 import { fromLocalM } from '@cantre/core';
-import type { LatLon, NetworkView } from '@cantre/core';
+import type { LatLon, NetworkAsset, NetworkView } from '@cantre/core';
 import type {
   GeoJSONSourceSpecification,
   LayerSpecification,
   StyleSpecification,
 } from 'maplibre-gl';
 import { t } from '../i18n/index.js';
-import type { Pin } from './find.js';
+import type { MapDestination, Pin } from './find.js';
 import { assetCompanies, companiesOf, companyPaint } from './companies.js';
 
 /**
@@ -19,8 +19,8 @@ import { assetCompanies, companiesOf, companyPaint } from './companies.js';
  *
  * Privacy (ruling P15): with the basemap off the map uses {@link offlineStyle}, an inline style
  * with only inline GeoJSON sources, no `glyphs`, no `sprite` and no symbol or text layer, so the
- * map has nothing to fetch. With the basemap on (after the D2 notice) it loads
- * {@link BASEMAP_STYLE_URL}, the one extra host.
+ * map has nothing to fetch. The default basemap loads {@link BASEMAP_STYLE_URL};
+ * viewport requests can reveal the approximate area displayed.
  */
 
 /** GeoJSON coordinate order: [longitude, latitude], degrees. */
@@ -40,14 +40,13 @@ type CompanyProps = {
   companyDark: string;
   shared: boolean;
 };
-export type TrackProps = CompanyProps & { kind: 'chain' | 'other' };
+export type TrackProps = CompanyProps & { kind: 'chain' | 'other'; subdivisionNid: string };
 export type AssetProps = CompanyProps & { id: string; kind: string };
 type NoProps = Record<string, never>;
 
 export type DisplayData = {
   /** Chains (`kind: 'chain'`) and unchained segments (`kind: 'other'`: sidings, yards, spurs). */
   readonly tracks: Collection<TrackProps>;
-  readonly assets: Collection<AssetProps>;
 };
 
 const line = (pts: readonly LatLon[]): Coord[] => pts.map((p) => [p.lon, p.lat]);
@@ -62,17 +61,24 @@ const companyProps = (companies: ReturnType<typeof companiesOf>): CompanyProps =
   };
 };
 
-export function assetMapProperties(
-  asset: NetworkView['assets'][number],
+/** Only the viewport list needs GeoJSON. Keep the raw national asset records in the network. */
+export function assetPoints(
   net: NetworkView,
-): AssetProps {
-  return { id: asset.id, kind: asset.kind, ...companyProps([...assetCompanies(asset, net)]) };
+  visible: readonly NetworkAsset[],
+): Collection<AssetProps> {
+  return {
+    type: 'FeatureCollection',
+    features: visible.map((a) => ({
+      type: 'Feature',
+      properties: { id: a.id, kind: a.kind, ...companyProps([...assetCompanies(a, net)]) },
+      geometry: { type: 'Point', coordinates: [a.at.lon, a.at.lat] },
+    })),
+  };
 }
 
 /**
  * Builds the GeoJSON for a network: one line per chain piece and per unchained segment (pieces of
- * a split chain stay separate, so a gap is never drawn as track), and one point per asset
- * (`NetworkAsset.at`). A line needs two points; a one-point piece is skipped.
+ * a split chain stay separate, so a gap is never drawn as track). A line needs two points.
  */
 function build(net: NetworkView): DisplayData {
   const tracks: Collection<TrackProps> = { type: 'FeatureCollection', features: [] };
@@ -80,7 +86,11 @@ function build(net: NetworkView): DisplayData {
     if (c.pts.length >= 2) {
       tracks.features.push({
         type: 'Feature',
-        properties: { kind: 'chain', ...companyProps(companiesOf(c.operators)) },
+        properties: {
+          kind: 'chain',
+          subdivisionNid: c.subdivisionNid,
+          ...companyProps(companiesOf(c.operators)),
+        },
         geometry: { type: 'LineString', coordinates: line(c.pts) },
       });
     }
@@ -89,20 +99,16 @@ function build(net: NetworkView): DisplayData {
     if (s.pts.length >= 2) {
       tracks.features.push({
         type: 'Feature',
-        properties: { kind: 'other', ...companyProps(companiesOf([s.operator])) },
+        properties: {
+          kind: 'other',
+          subdivisionNid: s.subdivisionNid,
+          ...companyProps(companiesOf([s.operator])),
+        },
         geometry: { type: 'LineString', coordinates: line(s.pts) },
       });
     }
   }
-  const assets: Collection<AssetProps> = {
-    type: 'FeatureCollection',
-    features: net.assets.map((a) => ({
-      type: 'Feature',
-      properties: assetMapProperties(a, net),
-      geometry: { type: 'Point', coordinates: [a.at.lon, a.at.lat] },
-    })),
-  };
-  return { tracks, assets };
+  return { tracks };
 }
 
 const cache = new WeakMap<NetworkView, DisplayData>();
@@ -166,6 +172,86 @@ export function youData(fix: (LatLon & { readonly accuracyM: number }) | null): 
   return { point, accuracy };
 }
 
+/** Coordinates and milepost lookups get rings. A whole subdivision has no invented centre pin. */
+export function destinationPins(destination: MapDestination | null): readonly Pick<Pin, 'at'>[] {
+  if (destination?.kind === 'coordinates') return [destination];
+  return destination?.kind === 'milepost' ? destination.pins : [];
+}
+
+/** Geographic envelope in degrees, regardless of which operator the user has visible.
+ * Scan all vertices, including bends and disconnected pieces, without concatenating lines. */
+export function destinationBounds(
+  net: NetworkView,
+  destination: MapDestination,
+): [Coord, Coord] | null {
+  let west = Infinity,
+    east = -Infinity,
+    south = Infinity,
+    north = -Infinity;
+  const include = ({ lon, lat }: LatLon) => {
+    west = Math.min(west, lon);
+    east = Math.max(east, lon);
+    south = Math.min(south, lat);
+    north = Math.max(north, lat);
+  };
+  if (destination.kind === 'subdivision') {
+    for (const pieces of [net.chains, net.segments]) {
+      for (const piece of pieces) {
+        if (piece.subdivisionNid === destination.option.nid) {
+          for (const point of piece.pts) include(point);
+        }
+      }
+    }
+  } else {
+    for (const pin of destinationPins(destination)) include(pin.at);
+  }
+  return west === Infinity
+    ? null
+    : [
+        [west, south],
+        [east, north],
+      ];
+}
+
+/** Tell the user when the active railway filter hides part of the result. For an MP,
+ * only the actual pin chains matter. A coordinate is independent of all track filters. */
+export function destinationFiltered(
+  net: NetworkView,
+  destination: MapDestination | null,
+  company: string,
+): boolean {
+  if (!company || !destination || destination.kind === 'coordinates') return false;
+  const hidden = (operators: readonly string[]) =>
+    !companiesOf(operators).some((c) => c.id === company);
+  if (destination.kind === 'milepost') {
+    return net.chains.some(
+      (c) =>
+        c.subdivisionNid === destination.option.nid &&
+        destination.pins.some((p) => p.chainId === c.chainBaseId) &&
+        hidden(c.operators),
+    );
+  }
+  return displayDataOf(net).tracks.features.some(
+    ({ properties }) =>
+      properties.subdivisionNid === destination.option.nid &&
+      !properties.companyIds.includes(company),
+  );
+}
+
+/** CSS pixels for the search bar, controls and result card. Keep a positive map
+ * area on short windows, where a full phone card would consume the whole height. */
+export function destinationPadding(width: number, height: number) {
+  if (width >= 640 && height <= 500) {
+    return { top: 32, left: 346, right: 60, bottom: 72 };
+  }
+  return {
+    top: Math.min(90, height * 0.2),
+    left: 28,
+    right: 58,
+    bottom: Math.min(225, height * 0.45),
+  };
+}
+
 /** The found locations of find-a-location, as points. */
 export function pinsData(pins: readonly Pick<Pin, 'at'>[]): Collection<NoProps> {
   return {
@@ -181,7 +267,7 @@ export function pinsData(pins: readonly Pick<Pin, 'at'>[]): Collection<NoProps> 
 // ---------------------------------------------------------------------------------------------
 // Style
 
-/** The only basemap host (ruling P15, decision D2). Loaded only after the user accepts the notice. */
+/** The only basemap host. Layers allows a persistent opt-out. */
 export const BASEMAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 
 /** Source ids of the layers the app adds on top of whatever style is loaded. */
@@ -223,6 +309,15 @@ export function cantreLayers(dark: boolean): LayerSpecification[] {
   const c = dark ? PALETTE.dark : PALETTE.light;
   const colour = ['get', dark ? 'companyDark' : 'companyLight'] as const;
   return [
+    {
+      // A contrasting casing leaves the original company colour and dashed lines visible.
+      id: 'tracks-destination',
+      type: 'line',
+      source: SOURCE.tracks,
+      filter: ['literal', false],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': c.asset, 'line-width': 10, 'line-opacity': 0.85 },
+    },
     {
       id: 'tracks-halo',
       type: 'line',
@@ -294,7 +389,7 @@ export function cantreLayers(dark: boolean): LayerSpecification[] {
       type: 'circle',
       source: SOURCE.pins,
       paint: {
-        'circle-radius': 9,
+        'circle-radius': 13,
         'circle-color': 'rgba(0,0,0,0)',
         'circle-stroke-color': c.asset,
         'circle-stroke-width': 4,

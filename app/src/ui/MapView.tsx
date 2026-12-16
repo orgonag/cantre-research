@@ -4,15 +4,18 @@ import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 
 import { ASSET_KINDS, visibleAssets } from '../logic/visibleAssets.js';
 import { t } from '../i18n/index.js';
 import { presentTap } from '../logic/find.js';
-import type { Pin, TapModel } from '../logic/find.js';
+import type { MapDestination, TapModel } from '../logic/find.js';
 import { assetCompanies } from '../logic/companies.js';
 import {
   BASEMAP_STYLE_URL,
   SOURCE,
   attributionOf,
-  assetMapProperties,
+  assetPoints,
   cantreLayers,
   cantreSources,
+  destinationBounds,
+  destinationPadding,
+  destinationPins,
   displayDataOf,
   offlineStyle,
   pinsData,
@@ -63,22 +66,24 @@ const prefersDark = (): boolean =>
  *
  * Privacy (ruling P15, decision D2): with `basemap` false the map uses an inline style with no
  * glyphs, no sprite and no symbol layer, so it fetches nothing. With `basemap` true it loads the
- * OpenFreeMap style, the only extra host; the caller shows the consent notice first.
+ * OpenFreeMap style, the only extra host. Viewport requests disclose the displayed area.
  *
  * The map is always created with the offline style, which carries the app's own sources and
- * layers. The basemap, whether already on when the map opens (stored consent) or turned on
+ * layers. The basemap, whether on at startup or turned on
  * later, is applied by one path: `setStyle(BASEMAP_STYLE_URL, { transformStyle })`, which adds
  * the app's sources and layers on top of the remote style, watched for failure. So the tracks,
  * assets, "you" marker and pins draw in every case.
- * Tracks and assets are drawn from a copy of the network (`displayDataOf`), built once; the
- * calculation geometry is never changed. The "you" marker uses the last accepted fix only.
+ * Track geometry is copied once; only visible assets are drawn. The calculation geometry
+ * is never changed. The "you" marker uses the last accepted fix only.
  * A tap calls `milepostAtPoint` and shows the result as "from map position, no GPS": it never
  * reaches the matcher and never makes a fix.
  */
 export function MapView(props: {
   readonly net: NetworkView;
   readonly fix: YouFix | null;
-  readonly pins: readonly Pin[];
+  readonly destination: MapDestination | null;
+  readonly onMapFailed?: (failed: boolean) => void;
+  readonly onInspect?: (inspecting: boolean) => void;
   readonly basemap: boolean;
   readonly kinds?: readonly AssetKind[];
   readonly company?: string;
@@ -90,15 +95,23 @@ export function MapView(props: {
   readonly onExplore?: () => void;
   readonly recenter?: number;
 }) {
-  const { net, fix, pins, basemap, following = false, recenter = 0 } = props;
+  const { net, fix, destination, basemap, following = false, recenter = 0 } = props;
+  // Event handlers read the latest props across data, location and style changes.
   const controls = useRef(props);
   controls.current = props;
   const centered = useRef(false);
+  const followZoom = useRef<number | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [tap, setTap] = useState<TapModel | null>(null);
   const [basemapFailed, setBasemapFailed] = useState(false);
+  useEffect(() => {
+    if (state !== 'loading') controls.current.onMapFailed?.(state === 'failed');
+  }, [state]);
+  useEffect(() => {
+    controls.current.onInspect?.(tap !== null);
+  }, [tap]);
 
   // Basemap watch. The app's own layers are added to the remote style only after it loads, so a
   // failed or slow style fetch would leave the map empty. While a basemap style is loading, an
@@ -132,17 +145,13 @@ export function MapView(props: {
     }, BASEMAP_TIMEOUT_MS);
   };
 
-  // What the map should show now. The map reads this on every (re)load of its style.
-  const latest = useRef({ net, fix, pins, basemap });
-  latest.current = { net, fix, pins, basemap };
-
   const setSource = (map: MapLibreMap, id: string, data: SourceData): void => {
     // A source that is not loaded yet is skipped; `style.load` pushes everything again.
     void map.getSource<GeoJSONSource>(id)?.setData(data);
   };
   /** The network layers. These are large (national data), so they are pushed only when needed. */
   const pushNetwork = (map: MapLibreMap): void => {
-    const display = displayDataOf(latest.current.net);
+    const display = displayDataOf(controls.current.net);
     setSource(map, SOURCE.tracks, display.tracks);
     filterTracks(map);
     pushAssets(map);
@@ -167,15 +176,12 @@ export function MapView(props: {
     const bounds = map.getBounds();
     const c = map.getCenter();
     const anchor =
-      controls.current.following && latest.current.fix
-        ? latest.current.fix
+      controls.current.following && controls.current.fix
+        ? controls.current.fix
         : { lat: c.lat, lon: c.lng };
+    const { net, company } = controls.current;
     const assets = visibleAssets(
-      controls.current.company
-        ? latest.current.net.assets.filter((a) =>
-            assetCompanies(a, latest.current.net).some((c) => c.id === controls.current.company),
-          )
-        : latest.current.net.assets,
+      net.assets,
       controls.current.kinds ?? ASSET_KINDS,
       anchor,
       {
@@ -184,15 +190,9 @@ export function MapView(props: {
         south: bounds.getSouth(),
         north: bounds.getNorth(),
       },
+      company ? (asset) => assetCompanies(asset, net).some((c) => c.id === company) : undefined,
     );
-    setSource(map, SOURCE.assets, {
-      type: 'FeatureCollection',
-      features: assets.map((a) => ({
-        type: 'Feature',
-        properties: assetMapProperties(a, latest.current.net),
-        geometry: { type: 'Point', coordinates: [a.at.lon, a.at.lat] },
-      })),
-    });
+    setSource(map, SOURCE.assets, assetPoints(controls.current.net, assets));
     controls.current.onAssets?.(assets);
     highlightAsset(map);
   };
@@ -207,16 +207,47 @@ export function MapView(props: {
     map.setPaintProperty('assets', 'circle-stroke-width', ['case', selected, 4, 2]);
     map.setPaintProperty('assets', 'circle-stroke-color', ['case', selected, '#32d9a1', '#ffffff']);
   };
-  /** The small layers: the fix and its accuracy circle, and the found locations. */
+  /** Search and GPS are independent. Moving the blue dot never resets a search or camera. */
+  const pushDestination = (map: MapLibreMap): void => {
+    const { destination, company } = controls.current;
+    setSource(map, SOURCE.pins, pinsData(destinationPins(destination)));
+    if (!map.getLayer('tracks-destination')) return;
+    const selected: ExpressionSpecification =
+      destination && destination.kind !== 'coordinates'
+        ? ['==', ['get', 'subdivisionNid'], destination.option.nid]
+        : ['literal', false];
+    map.setFilter(
+      'tracks-destination',
+      company ? ['all', selected, ['in', company, ['get', 'companyIds']]] : selected,
+    );
+  };
   const pushMarkers = (map: MapLibreMap): void => {
-    const you = youData(latest.current.fix);
+    const you = youData(controls.current.fix);
     setSource(map, SOURCE.accuracy, you.accuracy);
     setSource(map, SOURCE.you, you.point);
-    setSource(map, SOURCE.pins, pinsData(latest.current.pins));
   };
   const pushAll = (map: MapLibreMap): void => {
     pushNetwork(map);
     pushMarkers(map);
+    pushDestination(map);
+  };
+  const followFix = (map: MapLibreMap): void => {
+    const { fix, following } = controls.current;
+    if (!fix || !following) return;
+    const { clientWidth, clientHeight } = map.getContainer();
+    // Normally the fix is centred. In narrow landscape keep it clear of the left card.
+    const offsetX = Math.max(
+      0,
+      destinationPadding(clientWidth, clientHeight).left - clientWidth / 2,
+    );
+    map.easeTo({
+      center: [fix.lon, fix.lat],
+      offset: [offsetX, 0],
+      zoom: centered.current ? (followZoom.current ?? map.getZoom()) : CLOSE_ZOOM,
+      duration: 0,
+    });
+    centered.current = true;
+    followZoom.current = null;
   };
 
   // Create the map once.
@@ -242,15 +273,15 @@ export function MapView(props: {
         // maplibre-gl 6 finds its worker as a sibling file of the library, which a bundler
         // breaks, so the worker file is bundled as its own asset and its URL is given here.
         maplibre.setWorkerUrl(worker.default);
-        const first = latest.current;
-        const start = first.fix ?? first.pins[0]?.at ?? null;
+        const first = controls.current;
+        const start = first.following ? first.fix : destinationPins(first.destination)[0]?.at;
         const map = new maplibre.Map({
           container: element,
           // Always the offline style first; the basemap effect below swaps in the remote style
           // through the same path as a later toggle, so the app's layers are always added.
           style: offlineStyle(prefersDark()),
-          center: start === null ? CANADA_CENTER : [start.lon, start.lat],
-          zoom: start === null ? CANADA_ZOOM : CLOSE_ZOOM,
+          center: start ? [start.lon, start.lat] : CANADA_CENTER,
+          zoom: start ? CLOSE_ZOOM : CANADA_ZOOM,
           // The attribution is drawn by this component, so it can follow the basemap setting.
           attributionControl: false,
           // No device-location control: the map never asks for the position itself.
@@ -258,6 +289,9 @@ export function MapView(props: {
         });
         map.addControl(new maplibre.NavigationControl({ showCompass: false }), 'bottom-right');
         mapRef.current = map;
+        map.on('resize', () => {
+          followFix(map);
+        });
         map.on('style.load', () => {
           watch.current.ready = true;
           stopTimer();
@@ -295,7 +329,9 @@ export function MapView(props: {
               )
             : [];
           const distance = (feature: (typeof hits)[number]) => {
-            const asset = latest.current.net.assets.find((a) => a.id === feature.properties['id']);
+            const asset = controls.current.net.assets.find(
+              (a) => a.id === feature.properties['id'],
+            );
             if (!asset) return Infinity;
             const point = map.project([asset.at.lon, asset.at.lat]);
             return Math.hypot(point.x - event.point.x, point.y - event.point.y);
@@ -315,7 +351,7 @@ export function MapView(props: {
           controls.current.onMapTap?.();
           setTap(
             presentTap(
-              latest.current.net,
+              controls.current.net,
               { lat: event.lngLat.lat, lon: event.lngLat.lng },
               controls.current.company,
             ),
@@ -395,47 +431,46 @@ export function MapView(props: {
   }, [props.selectedAsset, state]);
 
   useEffect(() => {
-    if (following) setTap(null);
-  }, [following, recenter]);
+    if (following || destination) setTap(null);
+  }, [following, recenter, destination]);
 
-  // A new fix or new pins: redraw the small layers. Keyed on the numbers, so a fresh object
+  // A new fix: redraw the small layers. Keyed on the numbers, so a fresh object
   // with the same values does not redraw.
   useEffect(() => {
     const map = mapRef.current;
     if (map !== null) {
       pushMarkers(map);
     }
-  }, [fix?.lat, fix?.lon, fix?.accuracyM, pins, state]);
+  }, [fix?.lat, fix?.lon, fix?.accuracyM, state]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map) pushDestination(map);
+  }, [destination, props.company, state]);
 
   // Follow only accepted, fresh fixes. Panning pauses following; zoom does not.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !fix || !following) return;
-    map.easeTo({
-      center: [fix.lon, fix.lat],
-      ...(centered.current ? {} : { zoom: CLOSE_ZOOM }),
-      duration: 0,
-    });
-    centered.current = true;
+    if (map) followFix(map);
   }, [fix?.lat, fix?.lon, following, recenter, state]);
 
-  // Bring found locations into view.
+  // Move the camera once for this search. GPS updates, layer changes and ordinary
+  // pans never reframe a search, and a late map import cannot override Follow me.
   useEffect(() => {
     const map = mapRef.current;
-    const first = pins[0];
-    if (map === null || first === undefined) {
-      return;
-    }
-    const lons = pins.map((p) => p.at.lon);
-    const lats = pins.map((p) => p.at.lat);
-    map.fitBounds(
-      [
-        [Math.min(...lons), Math.min(...lats)],
-        [Math.max(...lons), Math.max(...lats)],
-      ],
-      { maxZoom: CLOSE_ZOOM + 2, padding: 48, duration: 0 },
-    );
-  }, [pins, state]);
+    if (!map || !destination || controls.current.following) return;
+    const bounds = destinationBounds(controls.current.net, destination);
+    if (!bounds) return;
+    const { clientWidth, clientHeight } = map.getContainer();
+    // A whole-subdivision overview can span hundreds of kilometres. Restore
+    // the user's previous GPS scale when leaving a sequence of searches.
+    if (centered.current) followZoom.current ??= map.getZoom();
+    map.fitBounds(bounds, {
+      maxZoom: CLOSE_ZOOM + 2,
+      padding: destinationPadding(clientWidth, clientHeight),
+      duration: 0,
+    });
+  }, [destination, state]);
 
   return (
     <div class="map">

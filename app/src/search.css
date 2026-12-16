@@ -1,0 +1,64 @@
+.hud-sheet .find {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.find input[type='search'] {
+  width: 100%;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid var(--muted);
+  border-radius: 0.75rem;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+
+.find #find-hint {
+  margin: 0.65rem 0;
+}
+
+.find__options li,
+.find__result li {
+  border-top: 1px solid var(--border);
+}
+
+.find__options button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  align-items: center;
+  width: 100%;
+  padding: 0.75rem 0.25rem;
+  text-align: left;
+  border: 0;
+  color: var(--fg);
+}
+
+.find__options button:hover,
+.find__options button:focus-visible {
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+}
+
+.find__options small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.find__options button > span:last-child {
+  font-size: 1.5rem;
+}
+
+.find__result li {
+  padding: 0.75rem 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.find .find__go {
+  width: 100%;
+  font-weight: 650;
+  color: var(--on-accent);
+  background: var(--accent);
+}

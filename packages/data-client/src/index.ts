@@ -17,6 +17,7 @@ export type {
   DownloadProgress,
   InstalledSnapshot,
   LoadedNetwork,
+  StartupHooks,
 } from './client.js';
 export { CACHE_PREFIX, cacheName } from './store.js';
 export type { CacheLike, CacheStorageLike } from './store.js';
