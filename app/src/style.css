@@ -653,6 +653,9 @@ progress {
   font-size: 0.75rem;
   padding: 4px 9px;
 }
+.hud-basemap svg {
+  display: none;
+}
 .rail-hud {
   width: 100%;
   border-radius: 20px;
@@ -1020,8 +1023,17 @@ progress {
     position: absolute;
     bottom: calc(100% + 6px);
   }
+  /* At larger font sizes the button row can reach the GPS dot. Keep
+     shortcuts at the sides so the centre remains clear for dragging. */
   .hud-controls .hud-basemap {
-    max-width: 47%;
+    padding: 0;
+    width: 44px;
+  }
+  .hud-basemap svg {
+    display: block;
+  }
+  .hud-basemap span {
+    display: none;
   }
 }
 .rail-app .map__status {
@@ -1184,7 +1196,15 @@ progress {
     margin: 0;
   }
   .hud-controls .hud-basemap {
+    width: auto;
+    padding: 4px 9px;
     max-width: 60%;
+  }
+  .hud-basemap svg {
+    display: none;
+  }
+  .hud-basemap span {
+    display: inline;
   }
   .hud-controls .hud-icon {
     margin-right: auto;

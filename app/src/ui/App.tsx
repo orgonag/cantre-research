@@ -690,12 +690,15 @@ export function App(props: {
           {!settings.basemap && (
             <button
               class="hud-basemap"
+              aria-label={t('hud.background')}
+              title={t('hud.background')}
               type="button"
               onClick={() => {
                 setScreen('layers');
               }}
             >
-              {t('hud.background')}
+              <Icon name="map" />
+              <span>{t('hud.background')}</span>
             </button>
           )}
           <button

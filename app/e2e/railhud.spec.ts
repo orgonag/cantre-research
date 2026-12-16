@@ -334,10 +334,15 @@ test('controls remain reachable in narrow and landscape layouts and sheets resto
   await openApp(page);
   await expect(page.locator('.hud-route')).toBeEnabled();
   for (const viewport of [
-    { width: 320, height: 568 },
-    { width: 844, height: 390 },
+    { width: 320, height: 568, large: false },
+    { width: 320, height: 568, large: true },
+    { width: 844, height: 390, large: false },
   ]) {
-    await page.setViewportSize(viewport);
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.evaluate((large) => {
+      document.documentElement.style.fontSize = large ? '125%' : '';
+    }, viewport.large);
+    await expect(page.getByRole('button', { name: 'Show roads and places' })).toBeVisible();
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
     await expect(page.locator('dialog')).toBeVisible();
     await page.keyboard.press('Escape');
