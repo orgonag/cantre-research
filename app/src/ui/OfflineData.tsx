@@ -35,6 +35,10 @@ export function OfflineData(props: {
   const lang = getLang();
   const [confirming, setConfirming] = useState(false);
   const busy = state.kind === 'downloading' || state.kind === 'verifying';
+  const startUpdate = () => {
+    setConfirming(false);
+    onUpdate();
+  };
   const newer =
     stored.kind === 'installed' &&
     remote?.kind === 'manifest' &&
@@ -89,7 +93,7 @@ export function OfflineData(props: {
         {remote?.kind === 'manifest' && newer && (
           <>
             <p>{t('offline.newer', { date: remote.manifest.snapshotDate })}</p>
-            <button type="button" class="primary" disabled={busy} onClick={onUpdate}>
+            <button type="button" class="primary" disabled={busy} onClick={startUpdate}>
               {t('offline.update', {
                 size: formatMegabytes(downloadBytes(remote.manifest), lang),
               })}
@@ -98,18 +102,18 @@ export function OfflineData(props: {
           </>
         )}
         {remote?.kind === 'manifest' && stored.kind === 'damaged' && (
-          <button type="button" class="primary" disabled={busy} onClick={onUpdate}>
+          <button type="button" class="primary" disabled={busy} onClick={startUpdate}>
             {t('offline.redownload', {
               size: formatMegabytes(downloadBytes(remote.manifest), lang),
             })}
           </button>
         )}
-        <DownloadStatus state={state} onRetry={onUpdate} />
+        <DownloadStatus state={state} onRetry={startUpdate} />
       </div>
 
       {stored.kind !== 'none' && (
         <div class="remove">
-          {confirming ? (
+          {confirming && !busy ? (
             <div class="notice" role="alertdialog" aria-labelledby="remove-confirm">
               <p id="remove-confirm">{t('offline.removeConfirm')}</p>
               <button

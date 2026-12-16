@@ -14,7 +14,7 @@ import {
   parseManifest,
   removeSnapshot,
 } from '../src/index.js';
-import type { ClientEnv, DownloadProgress, Manifest } from '../src/index.js';
+import type { ClientEnv, DownloadProgress, LoadedNetwork, Manifest } from '../src/index.js';
 import { install as storeInstall } from '../src/store.js';
 import { BASE, FakeCacheStorage, bundleA, bundleB, fakeFetch, flipByte, serve } from './helpers.js';
 import type { Bundle } from './helpers.js';
@@ -730,6 +730,126 @@ describe('error reporting', () => {
 });
 
 describe('automatic browser startup', () => {
+  it('exposes verified tracks before fetching details and reuses them for the complete install', async () => {
+    const a = bundleA();
+    const fetch = fakeFetch(serve(a));
+    const caches = new FakeCacheStorage();
+    const progress: DownloadProgress[] = [];
+    const onTracks = vi.fn((early: LoadedNetwork) => {
+      expect(early.net.datasetVersion).toBe(a.manifest.datasetVersion);
+      expect(early.net.chains.length).toBeGreaterThan(0);
+      expect(early.details).toEqual({});
+      expect(early.installed).toBeNull();
+      expect(caches.puts).toBe(0);
+      expect(fetch.requests.map((r) => r.url)).toEqual([
+        `${BASE}manifest.json`,
+        `${BASE}snapshot.bin.gz`,
+      ]);
+      expect(progress.at(-1)).toMatchObject({ file: 'snapshot', receivedBytes: a.snapshot.length });
+    });
+    const hooks = { onTracks, onProgress: (p: DownloadProgress) => progress.push(p) };
+    const loaded = await ensureNetwork(BASE, { fetch, caches }, hooks);
+    expect(onTracks).toHaveBeenCalledTimes(1);
+    expect(loaded.net).toBe(onTracks.mock.calls[0]?.[0].net);
+    expect(Object.keys(loaded.details).length).toBeGreaterThan(0);
+    expect(loaded.installed?.datasetVersion).toBe(a.manifest.datasetVersion);
+    const totalBytes = a.snapshot.length + a.assetDetails.length;
+    expect(progress.at(-1)).toEqual({
+      file: 'assetDetails',
+      receivedBytes: totalBytes,
+      totalBytes,
+    });
+
+    // A cache hit must never briefly present an incomplete or unverified local copy.
+    progress.length = 0;
+    const offline = await ensureNetwork(BASE, { fetch, caches }, hooks);
+    expect(offline.details).toEqual(loaded.details);
+    expect(fetch.requests).toHaveLength(3);
+    expect(onTracks).toHaveBeenCalledTimes(1);
+    expect(progress).toEqual([]);
+  });
+
+  it('never exposes damaged or mismatched tracks to the early callback', async () => {
+    const damaged = bundleA();
+    flipByte(damaged.snapshot);
+    const wrongVersion = bundleA();
+    wrongVersion.manifest.datasetVersion = 'another-build';
+    const onTracks = vi.fn();
+    const onDetailsFailed = vi.fn();
+    for (const bundle of [damaged, wrongVersion]) {
+      const fetch = fakeFetch(serve(bundle));
+      const caches = new FakeCacheStorage();
+      await expect(
+        ensureNetwork(BASE, { fetch, caches }, { onTracks, onDetailsFailed }),
+      ).rejects.toMatchObject({
+        code: bundle === damaged ? 'HASH_MISMATCH' : 'INVALID_SNAPSHOT',
+      });
+      expect(fetch.requests).toHaveLength(2);
+      expect(onTracks).not.toHaveBeenCalled();
+      expect(onDetailsFailed).not.toHaveBeenCalled();
+      expect(caches.puts).toBe(0);
+    }
+  });
+
+  it('keeps verified tracks usable in memory but never installs a partial download', async () => {
+    const a = bundleA();
+    const damaged = a.assetDetails.slice();
+    flipByte(damaged);
+    for (const assetDetails of [{ status: 503 }, { body: damaged }]) {
+      const fetch = fakeFetch(serve(a, { assetDetails }));
+      const caches = new FakeCacheStorage();
+      const onTracks = vi.fn<(early: LoadedNetwork) => void>();
+      await expect(ensureNetwork(BASE, { fetch, caches }, { onTracks })).rejects.toMatchObject({
+        code: 'status' in assetDetails ? 'FETCH_FAILED' : 'HASH_MISMATCH',
+      });
+      expect(onTracks).toHaveBeenCalledTimes(1);
+      expect(onTracks.mock.calls[0]?.[0].net.chains.length).toBeGreaterThan(0);
+      expect(caches.puts).toBe(0);
+      expect(await installedSnapshot({ caches })).toBeNull();
+    }
+  });
+
+  it('retries only details against the original manifest, rechecking integrity and progress', async () => {
+    const a = bundleA();
+    const detailsUrl = BASE + a.manifest.assetDetails.path;
+    const files = serve(a, { assetDetails: { status: 503 } });
+    const fetch = fakeFetch(files);
+    const caches = new FakeCacheStorage();
+    const onTracks = vi.fn<(early: LoadedNetwork) => void>();
+    const onDetailsFailed = vi.fn<(retry: () => Promise<LoadedNetwork>) => void>();
+    const progress: DownloadProgress[] = [];
+    await expect(
+      ensureNetwork(
+        BASE,
+        { fetch, caches },
+        {
+          onTracks,
+          onDetailsFailed,
+          onProgress: (p) => progress.push(p),
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'FETCH_FAILED' });
+    const retry = onDetailsFailed.mock.calls[0]?.[0];
+    if (!retry) throw new Error('missing details retry');
+
+    const damaged = a.assetDetails.slice();
+    flipByte(damaged);
+    files[detailsUrl] = { body: damaged };
+    await expect(retry()).rejects.toMatchObject({ code: 'HASH_MISMATCH' });
+    expect(caches.puts).toBe(0);
+    files[detailsUrl] = { body: a.assetDetails };
+    const loaded = await retry();
+    expect(onDetailsFailed).toHaveBeenCalledTimes(1);
+    expect(onTracks).toHaveBeenCalledTimes(1);
+    expect(loaded.net).toBe(onTracks.mock.calls[0]?.[0].net);
+    expect(loaded.installed?.datasetVersion).toBe(a.manifest.datasetVersion);
+    expect((await loadNetwork({ caches })).details).toEqual(loaded.details);
+    expect(fetch.requests.slice(3).map((r) => r.url)).toEqual([detailsUrl, detailsUrl]);
+    const total = a.snapshot.length + a.assetDetails.length;
+    expect(progress.at(-1)?.receivedBytes).toBe(total);
+    expect(progress.every((p) => p.receivedBytes <= total)).toBe(true);
+  });
+
   it('abandons a stalled manifest request so the app can offer Retry', async () => {
     vi.useFakeTimers();
     const fetch: typeof globalThis.fetch = (_url, options) =>

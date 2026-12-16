@@ -1,5 +1,30 @@
 # Research log and unresolved decisions
 
+## Map search and cached rail data — 2026-12-15
+
+The [map and search contract](CORE-RAILHUD.md#map-search-and-live-position)
+separates the GPS reading and route lock from the part of the map being viewed.
+The calculation engine and the public source registry are unchanged.
+
+**Local national check.** The browser loaded the two compressed files for
+`nrwn-national-c400fd8d+cantre.0.1.1` from the [December 12 release](#live-tracker-audit--2026-12-12).
+In Chromium with simulated GPS, a phone-sized viewport, the background map off
+and a fourfold CPU slowdown, search distinguished a milepost with multiple
+results from a gap. The map framed a whole subdivision and accepted an optional
+milepost. A distant fix produced a reference warning. After simulated location
+denial a pasted coordinate still worked. On a second online load, GPS and search
+worked without a request under `/data/`. An offline reload restored the rail
+map and counter. Browser storage can be cleared or denied. This exercise measures
+software behaviour, with no field accuracy or physical-device performance claim.
+
+**Size check.** The production build for `/cantre-research/` passed
+[`scripts/check-budget.mjs`](../scripts/check-budget.mjs). Summing the files
+compressed separately at gzip level 9 gave about 80 kB for the application
+shell and 439 kB for the separate map library. Neither figure includes
+background tiles or the 14,237,854 compressed bytes of rail data (sum of
+`gzipBytes` in this snapshot's manifest). Only a complete verified pair
+qualifies for offline installation. See [loading and offline use](QUICK-START.md#loading-and-offline-use).
+
 ## Live tracker audit — 2026-12-12
 
 **Released December 12, 2026 (Saskatchewan time).** [PR #22](https://github.com/orgonag/cantre-research/pull/22)

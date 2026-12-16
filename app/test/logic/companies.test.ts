@@ -10,7 +10,7 @@ import {
   companyPaint,
   SHARED_COLOURS,
 } from '../../src/logic/companies.js';
-import { displayDataOf } from '../../src/logic/mapdata.js';
+import { assetPoints, displayDataOf } from '../../src/logic/mapdata.js';
 import { presentTap } from '../../src/logic/find.js';
 import { setLang } from '../../src/i18n/index.js';
 import { chain, net, ORIGIN } from './netfixture.js';
@@ -123,7 +123,7 @@ describe('reported railway companies', () => {
     const display = displayDataOf(network);
     expect(display.tracks.features[0]?.properties.companyLight).toBe(companyOf('CN').light);
     expect(display.tracks.features[1]?.properties.companyLight).toBe(companyOf('CPR').light);
-    expect(display.assets.features[0]?.properties).toMatchObject({
+    expect(assetPoints(network, [posted]).features[0]?.properties).toMatchObject({
       shared: true,
       companyIds: ['CN', 'CPR'],
     });

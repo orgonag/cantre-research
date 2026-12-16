@@ -1,118 +1,243 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useMemo, useRef, useState } from 'preact/hooks';
 import type { NetworkView } from '@cantre/core';
-import { t } from '../i18n/index.js';
-import type { MessageKey } from '../i18n/index.js';
-import { findBySubdivision, parseMilepost, pinText, subdivisionsOf } from '../logic/find.js';
-import type { Pin } from '../logic/find.js';
+import { getLang, t } from '../i18n/index.js';
+import {
+  findBySubdivision,
+  formatSearchMp,
+  parseMilepost,
+  pinText,
+  presentTap,
+  type MapDestination,
+} from '../logic/find.js';
+import { missingMileage, parseSearch, searchCatalogue, searchMatches } from '../logic/search.js';
+import '../search.css';
 
-type Outcome =
-  | { readonly kind: 'pins'; readonly mp: number; readonly pins: readonly Pin[] }
-  | { readonly kind: 'message'; readonly key: MessageKey };
+type Row = ReturnType<typeof searchCatalogue>[number];
 
-/**
- * Find a location by subdivision and milepost (spec §7). It works with no GPS and with no map:
- * the result is text that lists each pin's subdivision, milepost, latitude and longitude. The
- * map is never the only way to get the information; "Show on map" is an extra.
- *
- * The form has real labels and works from the keyboard. A milepost that falls in a gap between
- * calibrated ranges gives a plain message, never an extrapolated position. Nothing typed here is
- * stored or sent.
- */
-export function FindLocation(props: {
+function coverage(row: Row) {
+  const [first] = row.ranges;
+  if (!first) return t('search.mapOnly');
+  if (row.ranges.length > 1) return t('search.ranges', { count: row.ranges.length });
+  return t('find.optionMp', { from: formatSearchMp(first.from), to: formatSearchMp(first.to) });
+}
+
+/** Results always belong to the displayed query. Search only moves the camera,
+ * never the active GPS reference. All lookups use the installed network. */
+export function FindLocation({
+  net,
+  onShowOnMap,
+  initial,
+  initialMpText,
+}: {
   readonly net: NetworkView;
-  /** Show the found pins on the map. Omitted when there is no map. */
-  readonly onShowOnMap?: (pins: readonly Pin[]) => void;
+  readonly onShowOnMap?: (target: MapDestination) => void;
+  readonly initial?: MapDestination | undefined;
+  readonly initialMpText?: string | undefined;
 }) {
-  const { net, onShowOnMap } = props;
-  const subdivisions = useMemo(() => subdivisionsOf(net), [net]);
-  const [nid, setNid] = useState('');
-  const [mpText, setMpText] = useState('');
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
-
-  const submit = (event: Event): void => {
-    event.preventDefault();
-    if (nid === '') {
-      setOutcome({ kind: 'message', key: 'find.needSubdivision' });
-      return;
+  const lang = getLang();
+  const catalogue = useMemo(() => searchCatalogue(net), [net, lang]);
+  const start = initial?.kind === 'coordinates' ? undefined : initial?.option;
+  const mpText = initialMpText ?? (initial?.kind === 'milepost' ? formatSearchMp(initial.mp) : '');
+  const [initialText] = useState(() =>
+    initial?.kind === 'coordinates'
+      ? `${String(initial.at.lat)}, ${String(initial.at.lon)}`
+      : [start?.name, mpText].filter(Boolean).join(' '),
+  );
+  const [text, setText] = useState(initialText);
+  const input = useRef<HTMLInputElement>(null);
+  // Preserve the chosen identity when two rows share a name. Any edit resets it.
+  const [selected, setSelected] = useState(start?.nid);
+  const [limit, setLimit] = useState(20);
+  const query = useMemo(() => parseSearch(text), [text]);
+  const matches = useMemo(
+    () => (query.kind === 'name' ? searchMatches(catalogue, query.name) : []),
+    [catalogue, query],
+  );
+  const mp = query.kind === 'name' ? query.mp : null;
+  const row = matches.length === 1 ? matches[0] : matches.find((m) => m.option.nid === selected);
+  const invalidMp =
+    text === initialText &&
+    selected !== undefined &&
+    !!initialMpText?.trim() &&
+    parseMilepost(initialMpText) === null;
+  const found = useMemo(
+    () => (row && mp !== null && !invalidMp ? findBySubdivision(net, row.option.nid, mp) : null),
+    [net, row, mp, invalidMp],
+  );
+  const point = useMemo(
+    () => (query.kind === 'coordinates' ? presentTap(net, query.at) : null),
+    [net, query, lang],
+  );
+  const target: MapDestination | null =
+    query.kind === 'coordinates'
+      ? query
+      : row && found?.kind === 'pins' && mp !== null
+        ? { kind: 'milepost', option: row.option, pins: found.pins, mp }
+        : null;
+  function choose(match: Row) {
+    if (mp !== null) {
+      setSelected(match.option.nid);
+    } else if (onShowOnMap) {
+      onShowOnMap({ kind: 'subdivision', option: match.option });
+    } else {
+      // WebGL unavailable: prepare a text-only mileage query.
+      setText(match.option.name + ' ');
+      input.current?.focus();
     }
-    const mp = parseMilepost(mpText);
-    if (mp === null) {
-      setOutcome({ kind: 'message', key: 'find.invalidMp' });
-      return;
-    }
-    const found = findBySubdivision(net, nid, mp);
-    setOutcome(
-      found.kind === 'pins'
-        ? { kind: 'pins', mp, pins: found.pins }
-        : { kind: 'message', key: found.messageKey },
-    );
-  };
-
+  }
   return (
-    <section class="find" aria-labelledby="find-heading">
-      <h3 id="find-heading">{t('find.heading')}</h3>
-      <p class="muted">{t('find.intro')}</p>
-      {subdivisions.length === 0 ? (
-        <p>{t('find.noSubdivisions')}</p>
-      ) : (
-        <form onSubmit={submit} noValidate>
-          <div class="field">
-            <label for="find-sub">{t('find.subdivision')}</label>
-            <select
-              id="find-sub"
-              value={nid}
-              onChange={(e) => {
-                setNid(e.currentTarget.value);
+    <section class="find" aria-label={t('find.heading')}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (target) onShowOnMap?.(target);
+          else if (row && mp === null && !invalidMp) choose(row);
+        }}
+      >
+        <label class="visually-hidden" for="find-query">
+          {t('search.label')}
+        </label>
+        <input
+          type="search"
+          id="find-query"
+          ref={input}
+          value={text}
+          autoFocus
+          maxLength={200}
+          autoComplete="off"
+          spellcheck={false}
+          placeholder={t('search.placeholder')}
+          aria-describedby="find-hint"
+          onInput={(event) => {
+            setSelected(undefined);
+            setLimit(20);
+            setText(event.currentTarget.value);
+          }}
+        />
+        <p class="muted" id="find-hint">
+          {t('search.hint')}
+        </p>
+        <div class="find__result" role="status">
+          {query.kind === 'invalid' && <p>{t('search.invalidCoordinates')}</p>}
+          {invalidMp && <p>{t('find.invalidMp')}</p>}
+          {query.kind === 'name' && !matches.length && !invalidMp && <p>{t('search.noMatch')}</p>}
+          {query.kind === 'coordinates' && point && (
+            <>
+              <strong>{t('search.coords', { lat: query.at.lat, lon: query.at.lon })}</strong>
+              <p class="muted">{t('map.tap.label')}</p>
+              {!point.rows.length && <p>{t('map.tap.none')}</p>}
+              <ul class="plain">
+                {point.rows.map((item, i) => (
+                  <li key={i}>
+                    <strong>
+                      {t('map.tap.row', {
+                        subdivision: item.subdivision,
+                        trackClass: item.trackClass,
+                      })}{' '}
+                      · {item.company}
+                    </strong>
+                    <div>
+                      {item.mpText ?? item.noMpText} · {item.offsetText}
+                    </div>
+                    {item.tierNote && (
+                      <span class="badge badge--unverified">{t('mainline.unverified')}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {row && mp !== null && found?.kind === 'none' && (
+            <>
+              <strong>{row.option.label}</strong>
+              <p>{missingMileage(row.ranges, mp)}</p>
+              {onShowOnMap && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onShowOnMap({ kind: 'subdivision', option: row.option });
+                  }}
+                >
+                  {t('search.view')}
+                </button>
+              )}
+            </>
+          )}
+          {target?.kind === 'milepost' && (
+            <>
+              {target.pins.length > 1 && (
+                <strong>{t('search.multiple', { count: target.pins.length })}</strong>
+              )}
+              <ul class="plain">
+                {target.pins.map((pin, index) => (
+                  <li key={`${pin.chainId}/${pin.intervalId}`}>
+                    {target.pins.length > 1 && (
+                      <strong>{t('search.point', { number: index + 1 })}</strong>
+                    )}
+                    <div>{pinText(pin, target.mp)}</div>
+                    <span class={pin.tier === 'unverified' ? 'badge badge--unverified' : 'muted'}>
+                      {t(`tier.${pin.tier}`)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p class="muted">{t('find.pinNote')}</p>
+            </>
+          )}
+        </div>
+        {target && onShowOnMap && (
+          <button type="submit" class="find__go">
+            {t('find.showOnMap')}
+          </button>
+        )}
+      </form>
+      {query.kind === 'name' && !found && !invalidMp && matches.length > 0 && (
+        <>
+          <ul class="plain find__options">
+            {matches.slice(0, limit).map((item) => (
+              <li key={item.option.nid}>
+                <button
+                  type="button"
+                  disabled={!onShowOnMap && !item.ranges.length && mp === null}
+                  onClick={() => {
+                    choose(item);
+                  }}
+                >
+                  <span
+                    class="company-swatch"
+                    aria-hidden="true"
+                    style={{
+                      '--company-light': item.paint.light,
+                      '--company-dark': item.paint.dark,
+                    }}
+                  />
+                  <span>
+                    <strong>{item.option.name}</strong>
+                    <small>
+                      {item.duplicate
+                        ? item.option.label.slice(item.option.name.length).trim()
+                        : item.company}{' '}
+                      · {coverage(item)}
+                    </small>
+                    {mp !== null && <small>{t('search.match', { mp: formatSearchMp(mp) })}</small>}
+                  </span>
+                  <span aria-hidden="true">›</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {matches.length > limit && (
+            <button
+              type="button"
+              onClick={() => {
+                setLimit(limit + 20);
               }}
             >
-              <option value="">{t('find.choose')}</option>
-              {subdivisions.map((s) => (
-                <option key={s.nid} value={s.nid}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div class="field">
-            <label for="find-mp">{t('find.milepost')}</label>
-            <input
-              id="find-mp"
-              type="text"
-              inputMode="decimal"
-              autoComplete="off"
-              value={mpText}
-              onInput={(e) => {
-                setMpText(e.currentTarget.value);
-              }}
-            />
-          </div>
-          <button type="submit">{t('find.go')}</button>
-        </form>
+              {t('mainline.more')}
+            </button>
+          )}
+        </>
       )}
-      <div class="find__result" role="status">
-        {outcome?.kind === 'message' && <p>{t(outcome.key)}</p>}
-        {outcome?.kind === 'pins' && (
-          <>
-            <h4>{t('find.results')}</h4>
-            <ul class="plain">
-              {outcome.pins.map((pin) => (
-                <li key={`${pin.chainId}/${pin.intervalId}`}>{pinText(pin, outcome.mp)}</li>
-              ))}
-            </ul>
-            <p class="muted">{t('find.pinNote')}</p>
-            {onShowOnMap !== undefined && (
-              <button
-                type="button"
-                onClick={() => {
-                  onShowOnMap(outcome.pins);
-                }}
-              >
-                {t('find.showOnMap')}
-              </button>
-            )}
-          </>
-        )}
-      </div>
     </section>
   );
 }

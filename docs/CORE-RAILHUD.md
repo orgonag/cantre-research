@@ -12,10 +12,12 @@ its data impact and verification are recorded in RESEARCH.md.
 
 - Opening the page starts one browser location watch immediately while the verified
   national dataset loads automatically. No installation or manual file download is needed.
-- The map stays mounted. The HUD shows subdivision, calculated milepost (three display
-  decimals, not a precision claim), supported direction, device speed and GPS accuracy.
-  Unknown values are dashes. MP remains in railway miles even when display distances
-  and speed use kilometres.
+- [Map search and live position](#map-search-and-live-position) defines the search
+  bar, result card and compact GPS counter. It supersedes the earlier card placement.
+- The map stays mounted. The GPS panel shows the subdivision, calculated milepost
+  and GPS accuracy, plus direction and device speed when available. A dash means
+  mileage is unavailable. Three display decimals do not establish precision.
+  MP remains in railway miles even when display distances and speed use kilometres.
 - Tap the route to compare nearby mainlines or search all mainline subdivisions.
   See [live selection](#live-selection-and-recovery) for the Auto policy. Spurs,
   sidings, yards and rapid transit cannot replace a mainline. A manual selection
@@ -37,6 +39,39 @@ its data impact and verification are recorded in RESEARCH.md.
   for bulk offline use. Research notice and source attribution remain available.
 - Notes, photographs, entries, archive, accounts, telemetry and a new backend are excluded.
 
+## Map search and live position
+
+The top **Find subdivision or milepost** control opens a single search field.
+The [quick guide](QUICK-START.md) gives input examples. Keep the map mounted
+throughout search. A destination pauses camera following without changing the
+GPS session, matcher, section lock or subdivision lock. Keep searches in memory
+only. The basemap disclosure applies to every viewport, including search results.
+
+- Match names and reported railways without requiring accents. Keep repeated
+  names separate by source ID. Choosing a name frames all mapped pieces of that
+  subdivision, including disconnected sections. Highlight the pieces individually
+  in orange and preserve operator colours. Keep company filters active and link
+  to Layers when a filter hides tracks.
+- Accept a milepost in railway miles after the name or from the subdivision card.
+  Retain every calibrated result and its reference tier. Report multiple matches
+  or gaps and keep **Map only** subdivisions available. Never infer a milepost
+  from a subdivision's full extent. Changing the query invalidates the old result.
+- Accept decimal coordinates in latitude, longitude order within the supported
+  Canadian coordinate envelope. Show the typed point independently of nearby
+  track projections. Coordinate and milepost results use orange rings. Only
+  the device fix gets a blue dot and GPS accuracy circle.
+- Clear the previous map-tap inspection on a new search. Fit a search once,
+  leaving space for controls and results. Later fixes update the GPS marker
+  without recentering during exploration. Keep text results usable if the map
+  fails. **Follow me** returns to GPS at the pre-search zoom if available.
+  Route locks are explicit choices under
+  **Choose route**.
+- Centre the compact counter at the bottom on phones in portrait and on tall
+  desktop views. In short landscape windows (at least 640 CSS pixels wide,
+  at most 500 high), move it left and keep the fix clear of the panel. Preserve
+  the distinction between GPS freshness and track matching. Show a reference
+  warning when the strict matcher finds no close track.
+
 ## Data and hosting
 
 Production continues to use the existing GitHub Pages app and `data/manifest.json` with
@@ -45,6 +80,19 @@ The current public dataset is approximately 14 MB compressed. Cache Storage is o
 verified bytes are decoded once at startup and usable online even if storage is denied
 or full. Startup tries an older intact cached build before fetching when a newer cached
 build is damaged. All integrity, format and dataset-identity checks still apply.
+
+A fresh GPS marker can appear before the railway download finishes. When a download
+is needed, show progress across the two compressed files. Enable rail matching
+and search only after the track snapshot passes size, hash, format and identity
+checks. The [data client](../packages/data-client/README.md#using-the-map-while-asset-details-load)
+then loads supplementary asset records. A failure at that stage keeps the verified
+tracks usable in memory. Retry only the details against the original manifest.
+Keep the same network object and session when they arrive. Only complete, verified
+file pairs qualify for offline installation. Cache hits verify both files before use.
+
+Check asset company associations after clipping to the viewport and before
+limiting the results. Build asset GeoJSON only for the shared viewport list. The national records remain
+available for identity and source lookups without a second collection of map points.
 
 The active dataset is pinned to its session. A user explicitly applies updates in Data
 and sources; a version change clears the route lock with a notice. No coordinates are
@@ -93,7 +141,7 @@ The December 2026 update refines the earlier nearest-mainline contract below.
   still expire old fixes. Retry GPS replaces the old watch. A fresh valid reading
   after a backwards clock correction restarts ordering without carrying direction
   or recent movement across the jump. The existing lock survives.
-- Search uses published identities, including duplicate-name context. The picker
+- The GPS route picker uses published identities, including duplicate-name context. It
   can set a subdivision lock before GPS is available. It never creates a reading
   from a search. The nearest section of the same subdivision may change as the
   user moves. Choosing a nearby chain instead fixes that chain. A gap stays a gap.
@@ -121,8 +169,9 @@ The December 2026 update refines the earlier nearest-mainline contract below.
 
 ## Phone follow-up contract
 
-The capped card is horizontally centered at all viewport widths. The counter
-shows distance from the mainline and indicates Auto or a manual lock.
+The [current layout](#map-search-and-live-position) places the capped card
+according to the viewport. The counter shows distance from the mainline and
+indicates Auto or a manual lock.
 [Live selection and recovery](#live-selection-and-recovery) defines how Auto
 chooses a reference, including for off-network fixes. The GPS map dot stays
 at the actual fix.

@@ -109,13 +109,20 @@ test.describe('what the app keeps', () => {
     await details(page);
     await openScreen(page, 'Find a location');
     const find = page.locator('section.find');
-    await find.getByLabel('Subdivision').selectOption({ label: 'Alpha (CN)' });
-    await find.getByLabel('Point milliaire (milles)').fill('12');
-    await find.locator('button[type=submit]').click();
+    const query = find.getByRole('searchbox');
+    await query.fill('Alpha PM 12,0');
     await expect(find.locator('.find__result li')).toHaveCount(1);
+    await expect(find.locator('.find__result')).toContainText('PM 12,00');
+    // Paste a pair that is also covered by the storage and request checks.
+    await query.fill('52.100, -106.050');
+    await expect(find.locator('.find__result')).toContainText('Alpha');
+    await find.getByRole('button', { name: 'Afficher sur la carte' }).click();
+    await expect(page.locator('.map-preview')).toBeVisible();
+    await page.locator('.clear-preview').click();
     await closeSheet(page);
     await expect(page.locator('.map__canvas canvas')).toBeVisible();
-    await page.locator('.map__canvas').click({ position: { x: 50, y: 300 } });
+    // Tap clear of the crossing in the newly centred coordinate view.
+    await page.locator('.map__canvas').click({ position: { x: 50, y: 125 } });
     await expect(page.locator('.map__tap')).toBeVisible();
     await details(page);
     await page.clock.fastForward(16_000);
@@ -201,7 +208,8 @@ test.describe('what the app keeps', () => {
     await expect(card(page).locator('.card__mp')).toBeVisible();
     await closeSheet(page);
     await expect(page.locator('.map__canvas canvas')).toBeVisible();
-    await page.locator('.map__canvas').click({ position: { x: 50, y: 300 } });
+    // Tap clear of the crossing in the newly centred coordinate view.
+    await page.locator('.map__canvas').click({ position: { x: 50, y: 125 } });
     await expect(page.locator('.map__tap')).toBeVisible();
 
     await expect

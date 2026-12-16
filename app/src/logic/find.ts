@@ -1,14 +1,19 @@
-import { CoreInputError, locateMilepost, milepostAtPoint } from '@cantre/core';
-import type { LatLon, LocatedMilepost, NetworkView } from '@cantre/core';
+import {
+  CoreInputError,
+  interpolateMilepost,
+  lowerTier,
+  locateMilepost,
+  milepostAtPoint,
+} from '@cantre/core';
+import type { AnchorTier, LatLon, LocatedMilepost, NetworkView } from '@cantre/core';
 import { getLang, t } from '../i18n/index.js';
 import type { Lang, MessageKey } from '../i18n/index.js';
 import { fmt } from './present.js';
-import { companiesOf, companyLabel } from './companies.js';
+import { companiesOf, companyLabel, companyOf } from './companies.js';
 
 /**
- * Find-a-location and tap-to-milepost: the two ways to use the network without a GPS fix
- * (spec §7). Both are desk uses: a milepost typed in, or a point tapped on the map. Neither is a
- * fix, neither reaches the matcher, and neither is stored. The results are calculated from the
+ * A search, map tap or pasted coordinate never becomes a GPS fix and never reaches the live
+ * matcher. None is stored. Calculated positions come from the
  * dataset's reference points; they are not surveyed positions.
  */
 
@@ -105,7 +110,13 @@ function labelsOf(facts: ReadonlyMap<string, Facts>): Map<string, string> {
   }
   const labels = new Map<string, string>();
   for (const [nid, f] of facts) {
-    const ops = [...f.operators].sort(byText).join(', ');
+    // A chain and its sidings can use the short and full names of one operator.
+    const marks = new Map<string, string>();
+    for (const raw of f.operators) {
+      const id = companyOf(raw).id;
+      if (!marks.has(id)) marks.set(id, raw);
+    }
+    const ops = [...marks.values()].sort(byText).join(', ');
     let label = ops === '' ? f.name : t('find.option', { name: f.name, operators: ops });
     if ((nameCount.get(f.name) ?? 0) > 1) {
       const parts: string[] = [];
@@ -164,13 +175,46 @@ export function subdivisionsOf(net: NetworkView): readonly SubdivisionOption[] {
   return options;
 }
 
+const mileageCache = new WeakMap<NetworkView, Set<string>>();
+/** Some mapped subdivisions have no calibrated intervals anywhere. */
+export function hasMileage(net: NetworkView, nid: string): boolean {
+  let ids = mileageCache.get(net);
+  if (!ids) {
+    const calibrated = new Set(net.intervals.map((iv) => iv.chainId));
+    ids = new Set(
+      net.chains.filter((c) => calibrated.has(c.chainBaseId)).map((c) => c.subdivisionNid),
+    );
+    mileageCache.set(net, ids);
+  }
+  return ids.has(nid);
+}
+
 /** One place a typed milepost lies: the core lookup result plus the subdivision's name and label. */
 export type Pin = LocatedMilepost & {
   readonly subdivisionNid: string;
   readonly subdivisionName: string;
   /** The unique picker label, so the result names exactly the subdivision that was chosen. */
   readonly subdivisionLabel: string;
+  /** Weaker reference of the two bracketing anchors, as in the live counter. */
+  readonly tier: AnchorTier;
 };
+
+export type MapDestination =
+  | { kind: 'subdivision'; option: SubdivisionOption }
+  | { kind: 'milepost'; option: SubdivisionOption; mp: number; pins: readonly Pin[] }
+  | { kind: 'coordinates'; at: LatLon };
+
+/** Use the interval that produced this exact result. An adjacent interval can
+ * share the same endpoint in metres while carrying a different milepost. */
+function pinTier(net: NetworkView, pin: LocatedMilepost): AnchorTier {
+  const interval = net.intervals.find(
+    (iv) => iv.id === pin.intervalId && iv.chainId === pin.chainId,
+  );
+  if (!interval) throw new Error('Missing search interval');
+  const position = interpolateMilepost(pin.sM, interval.anchors);
+  if (position.kind !== 'calibrated') throw new Error('Pin outside search interval');
+  return lowerTier(position.lower.tier, position.upper.tier);
+}
 
 export type FindResult =
   | { readonly kind: 'pins'; readonly pins: readonly Pin[] }
@@ -202,6 +246,7 @@ export function findBySubdivision(
       subdivisionNid,
       subdivisionName: name,
       subdivisionLabel: label,
+      tier: pinTier(net, f),
     })),
   };
 }
@@ -216,7 +261,20 @@ export function parseMilepost(text: string): number | null {
   if (!/^-?\d+(\.\d+)?$/.test(clean)) {
     return null;
   }
-  return Number(clean);
+  const value = Number(clean);
+  return Number.isFinite(value) ? value : null;
+}
+
+// Keep the entered mileage visible when the query has more than two decimals.
+const milepostFormat = (lang: Lang) =>
+  new Intl.NumberFormat(lang, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 12,
+    useGrouping: false,
+  });
+const mpFormats = { en: milepostFormat('en'), fr: milepostFormat('fr') };
+export function formatSearchMp(mp: number): string {
+  return mpFormats[getLang()].format(mp);
 }
 
 /** Digits after the point for latitude and longitude: 5 is about 1 m, far finer than the data. */
@@ -229,7 +287,7 @@ const LATLON_DIGITS = 5;
 export function pinText(pin: Pin, mp: number): string {
   return t('find.pin', {
     subdivision: pin.subdivisionLabel,
-    mp: t('card.mp', { value: fmt(mp, 2) }),
+    mp: t('card.mp', { value: formatSearchMp(mp) }),
     lat: fmt(pin.at.lat, LATLON_DIGITS),
     lon: fmt(pin.at.lon, LATLON_DIGITS),
   });
