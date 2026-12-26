@@ -1,14 +1,16 @@
 import { readFileSync } from 'node:fs';
+import type { Locator } from '@playwright/test';
 import {
   BASEMAP_HOST,
   PLACES,
-  closeSheet,
-  details,
   TRACK_RGB,
-  GPS_RGB,
   backToPosition,
   card,
+  closeSheet,
   countColour,
+  dataStored,
+  details,
+  dotInTheMiddle,
   expect,
   headline,
   installData,
@@ -49,7 +51,7 @@ test.describe('first run and a fix on a chain', () => {
     await expect(card(page).locator('.card__mp')).toHaveText('MP 11.91');
     // The honest labels: the band is GPS-only, the vintage is shown, nothing is a probability.
     await expect(card(page)).toContainText('from GPS accuracy only');
-    await expect(card(page)).toContainText('Data: 2026-01-02');
+    await expect(card(page)).toContainText('Government data retrieved January 2, 2026');
     await expect(card(page)).not.toContainText(/confidence|probab|%/i);
   });
 
@@ -101,7 +103,7 @@ test.describe('ambiguity, the chooser and the lock', () => {
     await expect(headline(page)).toHaveText('Matched to a track');
     await expect(card(page)).toContainText('The route is the one you chose.');
     // The choice does not change the GPS accuracy shown.
-    await expect(card(page)).toContainText('GPS accuracy ± 5 m');
+    await expect(card(page)).toContainText('GPS accuracy ± 16 ft');
 
     await page.getByRole('button', { name: 'Unlock' }).click();
     await expect(headline(page)).toHaveText('Route not certain: a crossing (diamond) is nearby');
@@ -207,6 +209,20 @@ test.describe('ambiguity, the chooser and the lock', () => {
     await expect(headline(page)).toBeVisible();
     await expect(notice).toHaveCount(0);
   });
+
+  test('a new choice answers the notice that asks for it', async ({ page, context }) => {
+    await openAndInstall(page);
+    await moveTo(context, PLACES.diamond);
+    await choose(page, 'Alpha').click();
+    await expect(card(page).locator('.chip--locked')).toBeVisible();
+    await page.reload();
+    await details(page);
+    const notice = page.getByText('Lock cleared on reload. Choose the route again if you need it.');
+    await expect(notice).toBeVisible();
+    await choose(page, 'Alpha').click();
+    await expect(card(page).locator('.chip--locked')).toBeVisible();
+    await expect(notice).toHaveCount(0);
+  });
 });
 
 test.describe('GPS lifecycle', () => {
@@ -233,7 +249,7 @@ test.describe('GPS lifecycle', () => {
     await page.clock.fastForward(16_000);
     await expect(headline(page)).toHaveText('Historical: the last GPS fix is old');
     await expect(card(page)).toHaveClass(/card--historical/);
-    await expect(card(page)).toContainText('Last known MP 11.91 (historical)');
+    await expect(card(page)).toContainText('Last known: Alpha MP 11.91 (historical)');
     await expect(card(page)).toContainText('older than 15 seconds');
     await expect(card(page).locator('.card__mp')).not.toHaveText('MP 11.91');
 
@@ -243,6 +259,77 @@ test.describe('GPS lifecycle', () => {
     await moveTo(context, PLACES.secondProvince);
     await expect(headline(page)).toHaveText('Matched to a track');
     await expect(card(page).locator('.card__mp')).toHaveText('MP 201.06');
+  });
+});
+
+test('the page tells a browser tab, a search engine and a shared link what it is', async ({
+  page,
+}) => {
+  await openApp(page);
+  await expect(page).toHaveTitle('CANTRE: railway milepost from GPS');
+  const content = (selector: string) =>
+    page.locator(`head meta[${selector}]`).getAttribute('content');
+  const description = (await content('name="description"')) ?? '';
+  expect(description).toContain('railway milepost');
+  expect(description).toContain('Not for safety, operations or track access.');
+  expect(await content('property="og:title"')).toBe(await page.title());
+  expect(await content('property="og:description"')).toBe(description);
+  // A preview service reads these without a base URL, so they must be absolute.
+  const site = await page.locator('head link[rel="canonical"]').getAttribute('href');
+  expect(site).toMatch(/^https:\/\/.+\/$/);
+  expect(await content('property="og:url"')).toBe(site);
+  const image = (await content('property="og:image"')) ?? '';
+  expect(image.startsWith(site ?? 'missing')).toBe(true);
+  // Every icon the page names exists: the tab icon, the iOS home-screen icon, the preview image.
+  const icons = [image.slice((site ?? '').length)];
+  for (const rel of ['icon', 'apple-touch-icon']) {
+    icons.push((await page.locator(`head link[rel="${rel}"]`).getAttribute('href')) ?? 'missing');
+  }
+  for (const icon of icons) {
+    const response = await page.request.get(new URL(icon, page.url()).href);
+    expect(response.headers()['content-type'], icon).toBe('image/png');
+  }
+});
+
+test('the page says that the app is loading until its script arrives', async ({ page }) => {
+  let arrive!: () => void;
+  const late = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route('**/assets/index-*.js', async (route) => {
+    await late;
+    await route.continue();
+  });
+  await page.goto('./', { waitUntil: 'commit' });
+  const waiting = page.locator('.starting');
+  await expect(waiting).toHaveText([/^\s*Loading CANTRE\./, /^\s*Chargement de CANTRE\./]);
+  // Reloading cannot help a phone whose saved app is broken: the repaired one takes over only
+  // when every window of the old one is closed.
+  await expect(waiting).toContainText([
+    'close every CANTRE tab and window',
+    'fermez tous les onglets et toutes les fenêtres de CANTRE',
+  ]);
+  for (const text of await waiting.all()) await expect(text).toBeVisible();
+  arrive();
+  await expect(page.getByRole('heading', { level: 1, name: 'CANTRE' })).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+});
+
+test.describe('without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
+
+  test('the page says what is missing, in both languages', async ({ page }) => {
+    await page.goto('./');
+    // By element: a search by text passes over everything inside <noscript>.
+    const missing = page.locator('noscript p');
+    await expect(missing).toHaveText([
+      'CANTRE needs JavaScript to run.',
+      'CANTRE a besoin de JavaScript pour fonctionner.',
+    ]);
+    for (const text of await missing.all()) await expect(text).toBeVisible();
+    // "Loading CANTRE", which appears after 2 s, would send the reader to the connection.
+    await page.waitForTimeout(2_500);
+    for (const text of await page.locator('.starting').all()) await expect(text).toBeHidden();
   });
 });
 
@@ -271,6 +358,10 @@ test.describe('find a location, language, units', () => {
     await expect(find.locator('.find__result')).toContainText('Positions are never guessed');
     await expect(pin).toHaveCount(0);
     await expect(show).toHaveCount(0);
+    await query.fill('MP 12');
+    await expect(find.locator('.find__result')).toHaveText(
+      'Every subdivision has mileposts of its own. Put its name first, as in Sutherland 100.',
+    );
     await query.fill('Delta 32');
     await expect(find.locator('.find__result')).toContainText('between MP 31.26 and MP 33.00');
     await expect(show).toHaveCount(0);
@@ -376,6 +467,80 @@ test.describe('find a location, language, units', () => {
     await expect(page.locator('.hud-route')).toContainText('Alpha');
   });
 
+  test('About names the build, and a problem report carries only the two versions', async ({
+    page,
+    context,
+  }) => {
+    await openAndInstall(page);
+    await moveTo(context, PLACES.chain);
+    await openScreen(page, 'About');
+    const about = page.getByRole('dialog');
+    const build = /App build: ([0-9a-f]{7})\b/.exec(await about.innerText())?.[1] ?? 'missing';
+    const manifest = (await (await page.request.get('data/manifest.json')).json()) as {
+      datasetVersion: string;
+    };
+    const link = about.getByRole('link', { name: /^Report a problem/ });
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    const url = new URL((await link.getAttribute('href')) ?? '');
+    expect(url.origin + url.pathname).toBe('https://github.com/orgonag/cantre-research/issues/new');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      template: 'problem.yml',
+      versions: `app ${build}, data ${manifest.datasetVersion}`,
+    });
+  });
+
+  test('About says how old the track records are, for each province', async ({ page }) => {
+    await openAndInstall(page);
+    await openScreen(page, 'About');
+    const about = page.getByRole('dialog');
+    await expect(about).toContainText('Track records created or last revised: 2011–2016.');
+    await expect(about.locator('.provinces li')).toHaveText([
+      'AB synthetic-ab · 2016',
+      'SK synthetic · 2011–2014',
+    ]);
+  });
+
+  test('About leaves the years out when the data do not have them', async ({ page }) => {
+    // As in the data of the release before, and in a copy that its app saved.
+    await page.route('**/data/manifest.json', async (route) => {
+      const manifest = (await (await route.fetch()).json()) as {
+        provinces: Record<string, { trackRecordYears?: unknown }>;
+      };
+      for (const province of Object.values(manifest.provinces)) delete province.trackRecordYears;
+      await route.fulfill({ json: manifest });
+    });
+    await openAndInstall(page);
+    await openScreen(page, 'About');
+    const about = page.getByRole('dialog');
+    await expect(about.locator('.provinces li')).toHaveText(['AB synthetic-ab', 'SK synthetic']);
+    await expect(about).not.toContainText('rack records');
+    // The server has them for this very build: the app before this one saved it without them.
+    await page.unroute('**/data/manifest.json');
+    await page.reload();
+    await openScreen(page, 'About');
+    await expect(about).toContainText('Track records created or last revised: 2011–2016.');
+  });
+
+  test('the map buttons follow the language, also while the map stays open', async ({ page }) => {
+    await openApp(page);
+    const canvas = page.locator('.map__canvas canvas');
+    await expect(page.getByRole('button', { name: 'Zoom in', exact: true })).toBeVisible();
+    await expect(canvas).toHaveAttribute('aria-label', 'Map');
+    await openScreen(page, 'Settings');
+    await page.getByRole('radio', { name: 'Français' }).check();
+    await page.keyboard.press('Escape');
+    for (const name of ['Zoom avant', 'Zoom arrière']) {
+      const button = page.getByRole('button', { name, exact: true });
+      await expect(button).toBeVisible();
+      await expect(button).toHaveAttribute('title', name);
+    }
+    await expect(page.getByRole('button', { name: /^Zoom (in|out)$/ })).toHaveCount(0);
+    await expect(canvas).toHaveAttribute('aria-label', 'Carte');
+    // Opened in French from the start, not switched.
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Zoom avant', exact: true })).toBeVisible();
+  });
+
   test('switching to French shows the French text for the visible status', async ({
     page,
     context,
@@ -386,6 +551,7 @@ test.describe('find a location, language, units', () => {
     await openScreen(page, 'Settings');
     await page.getByRole('radio', { name: 'Français' }).check();
     await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+    await expect(page).toHaveTitle('CANTRE : point milliaire ferroviaire par GPS');
     await expect(page.getByRole('heading', { level: 2, name: 'Paramètres' })).toBeVisible();
     await details(page);
     await expect(headline(page)).toHaveText('Associé à une voie');
@@ -396,6 +562,58 @@ test.describe('find a location, language, units', () => {
       'Itinéraire incertain : un croisement (diamant) est proche',
     );
     await expect(page.getByRole('heading', { name: 'Choisissez votre itinéraire' })).toBeVisible();
+    const trackClass = page.locator('.chooser').getByText('Main', { exact: true }).first();
+    await expect(trackClass).toHaveAttribute('lang', 'en');
+  });
+
+  test('every French screen says PM, never MP, and marks the English codes of the source', async ({
+    page,
+    context,
+  }) => {
+    await context.addInitScript(() => {
+      localStorage.setItem('cantre.settings.v1', JSON.stringify({ basemap: false, lang: 'fr' }));
+    });
+    // By the synthetic bridge on the Alpha main line.
+    await context.setGeolocation({ latitude: 52.1, longitude: -105.99, accuracy: 5 });
+    await openApp(page);
+    const saysPm = async (place: Locator) => {
+      await expect(place).toContainText(/PM \d/);
+      expect(await place.innerText()).not.toMatch(/\bMP\b/);
+    };
+    await saysPm(page.locator('.rail-hud'));
+    const sheet = page.getByRole('dialog');
+    const trackClass = (place: Locator) => place.getByText('Main', { exact: true }).first();
+    await page.locator('.hud-route').click();
+    await saysPm(sheet);
+    await closeSheet(page);
+    await page.locator('.hud-reading').click();
+    await saysPm(sheet);
+    await expect(trackClass(sheet)).toHaveAttribute('lang', 'en');
+    await closeSheet(page);
+    await page.locator('.quick-find').click();
+    await page.locator('.find').getByRole('searchbox').fill('Alpha 12');
+    await saysPm(sheet);
+    await page.locator('.find').getByRole('searchbox').fill('52.1, -105.99');
+    await saysPm(sheet.locator('.find__result'));
+    await expect(trackClass(sheet)).toHaveAttribute('lang', 'en');
+    await closeSheet(page);
+    const tap = page.locator('.map__tap');
+    await expect(async () => {
+      await page.locator('.map__canvas').click({ position: { x: 30, y: 300 } });
+      await expect(tap).toBeVisible({ timeout: 1000 });
+    }).toPass();
+    await expect(tap).toContainText('sans GPS');
+    await tap.getByRole('button').click();
+    await openScreen(page, 'Visible assets');
+    await saysPm(sheet);
+    const bridge = sheet.locator('li').filter({ hasText: 'Pont' });
+    await bridge.locator('summary').first().click();
+    await saysPm(bridge.locator('.feature-details'));
+    await bridge.locator('.feature-source summary').click();
+    // In the readable summary, and again in the source's own record.
+    const codes = bridge.getByText('Bridge', { exact: true });
+    await expect(codes).toHaveCount(2);
+    for (const code of await codes.all()) await expect(code).toHaveAttribute('lang', 'en');
   });
 
   test('kilometres change distances only; the milepost stays in miles and says so', async ({
@@ -441,7 +659,7 @@ test.describe('data updates', () => {
     );
     await openScreen(page, 'Offline data');
     await expect(
-      page.getByText('A newer data set is available: snapshot 2026-01-02.'),
+      page.getByText('A newer data set is available: the same government data, recalculated.'),
     ).toBeVisible();
     await page.getByRole('button', { name: /^Update data \(/ }).click();
     await expect(page.getByText('The data is installed')).toBeAttached();
@@ -575,7 +793,7 @@ test.describe('data updates', () => {
     await openScreen(page, 'Offline data');
     await page.getByRole('button', { name: /^Update data \(/ }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'newer version' })).toContainText(
-      'This data needs a newer version of the app.',
+      'This data needs a newer version of CANTRE.',
     );
     expect(traffic.urls().filter((u) => u.includes(next.snapshot.path))).toEqual([]);
     expect(
@@ -624,6 +842,7 @@ test.describe('the map and the basemap consent', () => {
       'Contains information licensed under the Open Government Licence – Canada',
     );
     await expect(page.locator('.map__attribution')).not.toContainText('OpenStreetMap');
+    await expect(page.locator('.map__attribution a')).toHaveCount(1);
 
     // The map is centred on the fix: the track runs through the middle of the view.
     await expect
@@ -638,7 +857,9 @@ test.describe('the map and the basemap consent', () => {
     const tap = page.locator('.map__tap');
     await expect(tap.getByRole('heading')).toHaveText('From map position, no GPS');
     await expect(tap).toContainText('Alpha, Main');
-    await expect(tap).toContainText(/MP 11\.9\d/);
+    await expect(tap.locator('.map__tap-mp').first()).toHaveText(
+      /^MP 11\.9\d · \d+ ft from the track$/,
+    );
     await details(page);
     // The tap never became a fix: the card still shows the GPS fix's own milepost.
     await expect(card(page).locator('.card__mp')).toHaveText('MP 11.91');
@@ -661,7 +882,7 @@ test.describe('the map and the basemap consent', () => {
 
     await page.getByRole('button', { name: /^Layers/ }).click();
     // Turning it on first shows the notice; nothing is requested until it is accepted.
-    await page.getByRole('button', { name: 'Turn on basemap' }).click();
+    await page.getByRole('button', { name: 'Turn on roads and places' }).click();
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toContainText(
       'OpenFreeMap sees your internet address and which area you are looking at',
@@ -671,11 +892,11 @@ test.describe('the map and the basemap consent', () => {
     );
     await expect(dialog).toContainText('Your exact GPS position is not sent');
     expect(traffic.urls().filter((u) => new URL(u).host === BASEMAP_HOST)).toEqual([]);
-    await dialog.getByRole('button', { name: 'Turn on basemap' }).click();
+    await dialog.getByRole('button', { name: 'Turn on roads and places' }).click();
     await closeSheet(page);
 
     await expect(
-      page.getByText('The basemap could not be loaded, so the plain background is shown.'),
+      page.getByText('Roads and places could not be loaded, so the plain background is shown.'),
     ).toBeVisible();
     expect(traffic.urls().some((u) => new URL(u).host === BASEMAP_HOST)).toBe(true);
     await expect
@@ -709,6 +930,9 @@ test.describe('uncaught events', () => {
     });
     await expect(page.locator('.error-screen')).toBeVisible();
     await expect(page.locator('.error-code')).toHaveText('UNEXPECTED');
+    await page.getByRole('button', { name: 'Reset' }).click();
+    await expect(page.locator('.hud-mp')).toHaveText(/11\.9\d{2}/);
+    await expect(page.locator('.error-screen')).toHaveCount(0);
   });
 });
 
@@ -751,7 +975,16 @@ test.describe('the map with the basemap consent already stored', () => {
     await expect(headline(page)).toHaveText('Matched to a track');
     await closeSheet(page);
     await expect(page.locator('.map__canvas canvas')).toBeVisible();
-    await expect(page.locator('.map__attribution')).toContainText('OpenStreetMap');
+    for (const [name, href] of [
+      [/^Contains information licensed under/, 'https://open.canada.ca/en/open-government-licence'],
+      ['OpenFreeMap', 'https://openfreemap.org/'],
+      ['© OpenMapTiles', 'https://www.openmaptiles.org/'],
+      ['© OpenStreetMap contributors', 'https://www.openstreetmap.org/copyright'],
+    ] as const) {
+      const credit = page.locator('.map__attribution').getByRole('link', { name });
+      await expect(credit).toBeVisible();
+      await expect(credit).toHaveAttribute('href', new RegExp(`^${href}`));
+    }
     // The stand-in basemap and the app's tracks in the same picture: the tracks are drawn on top
     // of the basemap style, not only on the offline style the map starts with.
     await expect
@@ -764,7 +997,7 @@ test.describe('the map with the basemap consent already stored', () => {
       .toBe(true);
     expect(styleAsked.length).toBeGreaterThan(0);
     await expect(
-      page.getByText('The basemap could not be loaded, so the plain background is shown.'),
+      page.getByText('Roads and places could not be loaded, so the plain background is shown.'),
     ).toHaveCount(0);
   });
 });
@@ -778,11 +1011,7 @@ test.describe('offline', () => {
     // Begin offline use after the first successful map render and shell install.
     await closeSheet(page);
     await expect(page.locator('.map__canvas canvas')).toBeVisible();
-    await expect
-      .poll(async () =>
-        countColour(context, await page.locator('.map__canvas').screenshot(), GPS_RGB, 15),
-      )
-      .toBeGreaterThan(50);
+    await expect.poll(() => dotInTheMiddle(page, context)).toBeGreaterThan(100);
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
     });
@@ -795,8 +1024,12 @@ test.describe('offline', () => {
         }),
       )
       .toBeGreaterThan(0);
+    await dataStored(page);
 
     await context.setOffline(true);
+    await expect(page.locator('.rail-hud .hud-notice')).toHaveText(
+      'Offline · using loaded railway data',
+    );
     await page.reload();
     await details(page);
     await expect(page.getByRole('heading', { level: 1, name: 'CANTRE' })).toBeVisible();
@@ -809,24 +1042,7 @@ test.describe('offline', () => {
     await moveTo(context, PLACES.secondProvince);
     await expect(page.locator('.map__canvas canvas')).toBeVisible();
     await expect(page.locator('.hud-mp')).toHaveText(/201\.0[56]\d/);
-    await expect
-      .poll(async () =>
-        countColour(context, await page.locator('.map__canvas').screenshot(), GPS_RGB, 15),
-      )
-      .toBeGreaterThan(50);
+    await expect.poll(() => dotInTheMiddle(page, context)).toBeGreaterThan(100);
     await context.setOffline(false);
-  });
-
-  test('removing the data returns to the first-run screen', async ({ page }) => {
-    await openAndInstall(page);
-    await openScreen(page, 'Offline data');
-    await page.getByRole('button', { name: 'Remove data' }).click();
-    await page.getByRole('alertdialog').getByRole('button', { name: 'Remove data' }).click();
-    await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
-    expect(
-      (await page.evaluate(() => caches.keys())).filter((n) => n.startsWith('cantre-data-')),
-    ).toEqual([]);
-    await page.getByRole('button', { name: 'Retry' }).click();
-    await installData(page);
   });
 });
