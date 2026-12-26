@@ -371,12 +371,59 @@ describe('watchFixes', () => {
       frames[0]?.fail(error(code));
       expect(seen).toEqual(['denied', 'granted', 'locationError', 'locationError']);
       second();
+    });
 
-      // A browser can also give the error of the page itself while its question is still open.
-      seen.splice(1);
+    it('says that the location is allowed when the page has no position', () => {
       watch();
-      own.fail(error(code));
-      expect(seen).toEqual(['denied', 'locationError']);
+      own.fail(error(2));
+      expect(seen).toEqual(['denied', 'granted', 'locationError']);
+    });
+
+    describe('a timeout of the page, which can come while its question is still open', () => {
+      let state = 'prompt';
+      const answered = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
+      beforeEach(() => {
+        state = 'prompt';
+        const permissions = { query: () => Promise.resolve({ state }) };
+        vi.stubGlobal('navigator', { geolocation: own.geo, permissions });
+      });
+
+      it('means that the location is allowed only when the browser says so', async () => {
+        watch();
+        own.fail(error(3));
+        await answered();
+        expect(seen).toEqual(['denied', 'locationError']);
+        state = 'granted';
+        own.fail(error(3));
+        await answered();
+        expect(seen.splice(2)).toEqual(['locationError', 'granted', 'locationError']);
+      });
+
+      it('says nothing more after a position', async () => {
+        state = 'granted';
+        watch();
+        own.fail(error(3));
+        own.push(position());
+        await answered();
+        expect(seen).toEqual(['denied', 'locationError', 'granted', 'fix']);
+      });
+
+      it('says nothing more after the watch has ended', async () => {
+        state = 'granted';
+        const stop = watch();
+        own.fail(error(3));
+        stop();
+        await answered();
+        expect(seen).toEqual(['denied', 'locationError']);
+      });
+
+      it('leaves the refusal in a browser that cannot say', async () => {
+        vi.stubGlobal('navigator', { geolocation: own.geo });
+        watch();
+        own.fail(error(3));
+        await answered();
+        expect(seen).toEqual(['denied', 'locationError']);
+      });
     });
 
     it('does not ask twice when the user has just answered', () => {

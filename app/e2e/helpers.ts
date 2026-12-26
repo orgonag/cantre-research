@@ -282,9 +282,10 @@ export const test = base.extend<{
         }
       }
 
-      // GitHub's Macs have a virtual graphics chip. After some dozens of maps it can give out, and
-      // then that browser draws no map any more. A test proves nothing there, so it fails, which
-      // also ends the browser. playwright.config.ts gives such a test another try in a new one.
+      // GitHub's Macs have a virtual graphics chip. At times it takes the maps away from every
+      // browser at once, and a browser can then lose each new map as well. A test proves nothing
+      // there, so it fails, which also ends the browser. playwright.config.ts gives such a test
+      // another try in a new one.
       const lost = [...notes].filter((note) => note.includes('webglcontext'));
       if (lost.length > 0) throw new Error(`The browser lost the map: ${lost.join(', ')}`);
     },

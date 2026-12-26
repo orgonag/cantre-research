@@ -247,9 +247,12 @@ The December 2026 update refines the earlier nearest-mainline contract below.
   refused location until the page is loaded again, and a reload clears the route lock.
   So when the browser refuses a retry without asking, the app asks through a new, empty
   frame of its own page. "Location off" ends with the first position after that, also one
-  whose time is wrong, and with a timeout in that frame. A fresh valid reading
-  after a backwards clock correction restarts ordering without carrying direction
-  or recent movement across the jump. The existing lock survives.
+  whose time is wrong. It also ends when the browser finds no position, because a browser
+  looks for one only when it may. Chromium can report a timeout while its question to the
+  user is still open. So after a timeout the app first asks the browser whether the
+  location is allowed. A fresh valid reading after a backwards clock correction restarts
+  ordering without carrying direction or recent movement across the jump. The existing
+  lock survives.
 - The GPS route picker uses published identities, including duplicate-name context. It
   can set a subdivision lock before GPS is available. It never creates a reading
   from a search. The nearest section of the same subdivision may change as the

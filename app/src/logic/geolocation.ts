@@ -100,6 +100,15 @@ function newFrame(): HTMLIFrameElement {
   return created;
 }
 
+/** Whether the browser says that the user has allowed the location. Some cannot say. */
+async function browserAllows(): Promise<boolean> {
+  try {
+    return (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Start watching the device position and feed the matcher.
  * Pass undefined for the browser device, null for an unavailable device. A retry
@@ -109,8 +118,9 @@ function newFrame(): HTMLIFrameElement {
  * - A position becomes `{ type: 'fix', fix }`.
  * - `PERMISSION_DENIED` becomes `permission: denied`. `permission: granted` follows at the first
  *   sign that the location is allowed again, because the matcher ignores fixes while denied, and
- *   the counter would go on asking the user to allow it. Any position is such a sign, also one
- *   with a wrong time, and so is any other error through the frame.
+ *   the counter would go on asking the user to allow it. A browser looks for a position only when
+ *   it may. So any position is such a sign, also one with a wrong time, and so is any other error,
+ *   except a timeout that came before the user has answered.
  * - A timeout becomes `locationError: TIMEOUT`; every other error `locationError: UNAVAILABLE`.
  * - A fix whose timestamp is more than `MATCH_CONFIG.futureFixToleranceMs` (ms) ahead of
  *   `nowMs()` is dropped before the matcher sees it, and counted (`droppedFutureFixes`);
@@ -149,10 +159,19 @@ export function watchFixes(
   const failure = ({ code }: GeoErrorLike): void => {
     if (stopped) return;
     if (code !== PERMISSION_DENIED) {
+      const report = (): void => {
+        onEvent({ type: 'locationError', code: code === TIMEOUT ? 'TIMEOUT' : 'UNAVAILABLE' });
+      };
       // Safari's engine starts the 10 s when the user has allowed the location. Chromium, which
-      // needs no frame, starts them at once and can give a TIMEOUT while its question is open.
-      if (throughFrame) allowed();
-      onEvent({ type: 'locationError', code: code === TIMEOUT ? 'TIMEOUT' : 'UNAVAILABLE' });
+      // needs no frame, starts them at once, so its question can still be open after them.
+      if (throughFrame || code !== TIMEOUT) allowed();
+      else if (denied)
+        void browserAllows().then((yes) => {
+          if (!yes || !denied || stopped) return;
+          allowed();
+          report();
+        });
+      report();
       return;
     }
     if (throughFrame) {

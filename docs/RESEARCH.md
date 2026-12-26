@@ -146,11 +146,12 @@ The faults were reproduced first, most of them in a browser. The largest ones:
 - One browser test failed now and then. When a request started within 2 ms of the moment that the
   test switched interception on, Chromium did not offer the test any later request of that page.
   Interception now stays on from start to end. A test also fails when the app asks any other site.
-- WebKit on GitHub's macOS runner now has 204 tests in 7 files (20 before). Seven of them always skip
+- WebKit on GitHub's macOS runner now has 206 tests in 7 files (20 before). Seven of them always skip
   themselves there, because only Chromium can imitate high-contrast mode and a notch. In the
   [first run](https://github.com/orgonag/cantre-research/actions/runs/51895166715) 44 of the then 201
-  tests failed, and in the [second](https://github.com/orgonag/cantre-research/actions/runs/51907674211)
-  13 of 203. Two tests had found faults of the app (next section). The others failed because of the
+  tests failed, in the [second](https://github.com/orgonag/cantre-research/actions/runs/51907674211)
+  13 of 203, and in the [third](https://github.com/orgonag/cantre-research/actions/runs/51915298684)
+  none of 204. Two tests had found faults of the app (next section). The others failed because of the
   tests and their tools:
   - The new security policy refuses two styles that are not the app's. Playwright adds one to the page
     for each screenshot, and the tests now drop that message. The WebKit of Playwright 1.64.0 added
@@ -159,9 +160,16 @@ The faults were reproduced first, most of them in a browser. The largest ones:
     whose WebKit no longer does that.
   - In WebKit Playwright cannot answer the requests of a page that a service worker controls. The
     tests that need this now run without the worker there.
-  - After about 65 tests both browsers lost the graphics memory of their maps and did not get it back.
-    Such a map also keeps the height of an earlier window, which failed four layout tests in the first
-    run. A test in which this happens is now repeated in a new browser, and no other test is.
+  - GitHub's Mac at times takes the maps away from the browsers. In the second run they lost every new
+    map from then on. Such a map also keeps the height of an earlier window, which failed four layout
+    tests in the first run. A test in which this happens is now repeated in a new browser, and no
+    other test is. In the third run it happened in 15 tests, and they passed the second time. In
+    twelve of them both browsers lost their maps within 1.5 seconds of each other, which points to
+    the computer and not to a test. The app got its map back each time, and these tests found nothing
+    else wrong.
+  - Playwright's Escape in WebKit closes the sheet around a filled search field at the first press,
+    which a real key does not. The test now sends the event itself there, so a real Escape in a search
+    field is not tested in WebKit on GitHub.
   - Four tests were wrong themselves, and three of these failed in Chromium in the second run. One cut
     the connection before the app was saved. One measured a button before the card under it had its
     height. One opened the app within 15 ms of closing it, when the browser still had the old release.
@@ -173,11 +181,11 @@ The faults were reproduced first, most of them in a browser. The largest ones:
   French and up to 4 in English, and the card has to be scrolled there.
 - The type check of the pipeline left out its scripts, although one of them runs in every
   deployment. It now covers them.
-- On this branch, on a Mac on December 26: 1,004 unit tests passed. They run 99.1 % of the statements
+- On this branch, on a Mac on December 26: 1,009 unit tests passed. They run 99.1 % of the statements
   and 95.2 % of the branches in the packages and the app's logic. The screens are not measured,
   because only the browser tests cover them. 540 pipeline tests passed with the real source files
-  (99 % of the lines of its package). In Chromium 843 browser tests passed: 278 on a desktop screen,
-  290 as a Pixel 7 and 275 as an iPhone 13. Nine were skipped: three for fingers on the desktop and
+  (99 % of the lines of its package). In Chromium 849 browser tests passed: 280 on a desktop screen,
+  292 as a Pixel 7 and 277 as an iPhone 13. Nine were skipped: three for fingers on the desktop and
   six for high-contrast mode on the iPhone. The finished site with the national data worked with and
   without a connection, and the check stopped three broken copies of it. With Node 24, the version
   that the workflows use, the unit tests passed too, and the app's build gave the same files byte for
@@ -215,8 +223,8 @@ system draws such lists itself. The app now draws this one.
 A review of this change found one more, in every browser. After a refusal the counter said "Location
 off" until the first usable position, although the user had allowed the location by then. With a
 phone clock more than 1 s slow there is no usable position, so it said that for good. Now any position
-ends it. In the WebKit view the counter then named the clock, and with no signal at all it said after
-10 s that the location is unavailable.
+ends it, and so does the browser's answer that it has none. In the WebKit view the counter then named
+the clock, and with no signal at all it said after 10 s that the location is unavailable.
 
 ### Open
 

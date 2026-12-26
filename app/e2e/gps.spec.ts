@@ -194,6 +194,43 @@ test('Retry GPS asks again where the page itself stays refused, and keeps the lo
   expect(await asked()).toEqual(['page refused', 'page refused', 'frame refused', 'page refused']);
 });
 
+for (const [name, code] of [
+  ['has no position', 2],
+  ['answers too late', 3],
+] as const)
+  test(`once the location is allowed again, a device that ${name} is named, not the setting`, async ({
+    page,
+    context,
+  }) => {
+    // Playwright cannot take the position away in WebKit: a new watch gets the last one. So here
+    // each position becomes an error until the device has one.
+    await page.addInitScript((code) => {
+      const device = navigator.geolocation;
+      const watch = device.watchPosition.bind(device);
+      device.watchPosition = (success, error, options) =>
+        watch(
+          (p) => {
+            if ((window.top as unknown as { found?: boolean }).found) success(p);
+            else error?.({ code, message: '' } as GeolocationPositionError);
+          },
+          error,
+          options,
+        );
+    }, code);
+    await context.clearPermissions();
+    await openApp(page);
+    await expect(counter(page)).toContainText('Location off');
+    await context.grantPermissions(['geolocation']);
+    await counter(page).getByRole('button', { name: 'Retry GPS' }).click();
+    await expect(counter(page)).toContainText('Location unavailable');
+    await expect(counter(page)).not.toContainText('Allow location for this site');
+    await page.evaluate(() => {
+      (window as unknown as { found: boolean }).found = true;
+    });
+    await moveTo(context, PLACES.chain);
+    await expect(page.locator('.hud-mp')).toHaveText(/11\.9\d{2}/);
+  });
+
 test('a missing GPS API still shows the device error after data loads', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'geolocation', { value: undefined });
