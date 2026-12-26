@@ -4,6 +4,7 @@ import {
   browserLocalStorage,
   browserSessionStorage,
   SETTINGS_KEY,
+  followSettings,
   loadSettings,
   saveSettings,
   updateSettings,
@@ -106,6 +107,23 @@ describe('updateSettings', () => {
     expect(third).toEqual({ units: 'km', lang: 'fr', basemap: true });
     // Nothing was lost to a stale copy: storage holds all three changes.
     expect(loadSettings(store)).toEqual({ units: 'km', lang: 'fr', basemap: true });
+  });
+
+  it('keeps what another window saved in the meantime', () => {
+    const store = memoryStorage();
+    // Two windows open with the basemap on. One turns it off, then the other changes the units.
+    updateSettings(DEFAULT_SETTINGS, { basemap: false }, store);
+    const other = updateSettings(DEFAULT_SETTINGS, { units: 'km' }, store);
+    expect(other).toEqual({ units: 'km', lang: 'en', basemap: false });
+    expect(loadSettings(store)).toEqual({ units: 'km', lang: 'en', basemap: false });
+  });
+
+  it('follows another window, and keeps its own value where nothing valid is stored', () => {
+    const own = { units: 'km', lang: 'fr', basemap: true } as const;
+    const store = memoryStorage({ [SETTINGS_KEY]: '{"basemap":false,"lang":"xx"}' });
+    expect(followSettings(own, store)).toEqual({ units: 'km', lang: 'fr', basemap: false });
+    expect(followSettings(own, memoryStorage())).toEqual(own);
+    expect(followSettings(own, blocked)).toEqual(own);
   });
 
   it('still returns the new settings when storage is blocked', () => {

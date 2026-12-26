@@ -37,42 +37,9 @@ body {
     sans-serif;
 }
 
-.layout {
-  display: flex;
-  flex-direction: column;
-  min-height: 100dvh;
-  max-width: 40rem;
-  margin: 0 auto;
-  padding: 0 1rem;
-}
-
-.layout > main {
-  flex: 1;
-  padding: 1rem 0;
-}
-
-.layout header,
-.layout footer {
-  padding: 0.75rem 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.layout footer {
-  border-top: 1px solid var(--border);
-  border-bottom: 0;
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
 h1 {
   margin: 0;
   font-size: 1.25rem;
-}
-
-.tagline {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.875rem;
 }
 
 button {
@@ -90,6 +57,29 @@ button {
 :focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* index.html's own text: shown only when the app's script has not started after 2 seconds. */
+.starting,
+noscript p {
+  margin: 1.5rem;
+}
+
+.starting {
+  animation: starting 0s 2s backwards;
+}
+
+/* Without JavaScript the connection is not the cause, and <noscript> says what is. */
+@media (scripting: none) {
+  .starting {
+    display: none;
+  }
+}
+
+@keyframes starting {
+  from {
+    visibility: hidden;
+  }
 }
 
 .notice {
@@ -248,8 +238,7 @@ ul.plain {
   content: '\26A0\00a0';
 }
 
-.chooser__item,
-.asset {
+.chooser__item {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
@@ -259,54 +248,15 @@ ul.plain {
   border-top: 1px solid var(--border);
 }
 
-.asset {
-  display: block;
-}
-
-.asset__toggle {
-  display: grid;
-  grid-template-columns: 8.5rem 1fr auto;
-  gap: 0.5rem;
-  align-items: baseline;
-  width: 100%;
-  text-align: left;
-  border-width: 1px;
-}
-
-.asset__dist {
-  font-variant-numeric: tabular-nums;
-}
-
-.asset__mileage {
-  margin: 0.25rem 0 0;
-}
-
-.attrs div {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.attrs dt {
-  min-width: 8rem;
-  color: var(--muted);
-}
-
-.attrs dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
 /* Find a location and the map (Task 6). */
-.find,
-.map-panel {
+.find {
   margin: 0 0 1rem;
   padding: 0.75rem 1rem;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
 }
 
-.find h3,
-.map-panel h3 {
+.find h3 {
   margin: 0 0 0.5rem;
   font-size: 1.125rem;
 }
@@ -315,6 +265,9 @@ ul.plain {
 .map__tap h4 {
   margin: 0.75rem 0 0.25rem;
   font-size: 1rem;
+}
+.map__tap h4 {
+  margin-top: 10px;
 }
 
 .field {
@@ -325,7 +278,8 @@ ul.plain {
 }
 
 .field select,
-.field input {
+.field input,
+.company-layers select {
   min-height: 2.75rem;
   padding: 0.5rem;
   border: 2px solid var(--border);
@@ -357,14 +311,6 @@ ul.plain {
   min-height: 18rem;
 }
 
-.map__status {
-  position: absolute;
-  inset: 0 0 auto 0;
-  margin: 0;
-  padding: 0.5rem 1rem;
-  background: var(--bg);
-}
-
 .map__attribution {
   position: absolute;
   right: 0;
@@ -388,19 +334,7 @@ ul.plain {
   margin: 0.25rem 0;
 }
 
-/* Menu, first run, offline data, settings and about (Task 7). */
-.nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.5rem;
-}
-
-.nav__button[aria-current='page'] {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
+/* Offline data, settings and about (Task 7). */
 button.primary {
   background: var(--accent);
   color: var(--on-accent);
@@ -412,7 +346,6 @@ button:disabled {
   cursor: not-allowed;
 }
 
-.first-run h2,
 .offline h2,
 .settings h2,
 .about h2 {
@@ -490,6 +423,11 @@ progress {
   margin-top: 1rem;
 }
 
+/* The line that says where things stand is always there, also when it has nothing to say. */
+.update [role='status']:empty {
+  margin: 0;
+}
+
 .provinces li {
   padding: 0.125rem 0;
 }
@@ -505,6 +443,12 @@ progress {
   min-height: 300px;
   overflow: hidden;
 }
+/* Chrome and Edge before 108. They get no new data (`cannotLayOut`), but may have some saved. */
+@supports not (height: 1dvh) {
+  .rail-app {
+    height: 100vh;
+  }
+}
 .rail-app > .map,
 .rail-app .map__frame,
 .rail-app .map__canvas {
@@ -517,40 +461,60 @@ progress {
   border-radius: 0;
   margin: 0;
 }
-/* A persistent search and one bottom reading leave the GPS dot at the map centre.
- * Keep landscape breakpoints in step with destinationPadding in mapdata.ts. */
+/* The search bar, the buttons and the counter lie over the map in one column. Each gets its
+ * place from the real height of the others, so it also holds with large text. The middle of the
+ * map, where the position is, stays free. Keep the landscape breakpoint in step with
+ * destinationPadding in mapdata.ts. */
 .rail-app {
   --inset: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
   --top: max(12px, env(safe-area-inset-top));
-  --bottom: calc(48px + env(safe-area-inset-bottom));
+  /* The real heights of the credits, the search bar, the row of buttons and the counter are in
+     --credits, --tools, --buttons and --dock (see useHeight). */
+  --bottom: calc(var(--credits, 32px) + 14px);
   --shadow: 0 2px 5px #10272b24, 0 6px 21px -8px #10272b38;
   --mint: #86e6c1;
   --soft: #c8d7dc;
 }
-.map-tools,
-.hud-dock {
+.hud-column {
   position: absolute;
-  inset-inline: var(--inset);
-  margin-inline: auto;
+  inset: var(--top) var(--inset) var(--bottom);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
   max-width: 405px;
+  margin-inline: auto;
   pointer-events: none;
 }
+/* The name of the chosen company hangs below the search bar. The space it takes is kept free. */
+.rail-app:has(.hud-filter-label) {
+  --name: calc(1.2rem + 8px);
+}
 .map-tools {
-  top: var(--top);
+  position: relative;
   display: flex;
+  flex: none;
   align-items: stretch;
   gap: 9px;
+  margin-bottom: var(--name, 0px);
   z-index: 2;
 }
 .map-tools button,
-.hud-dock button,
-.hud-controls {
+.hud-controls,
+.hud-controls button,
+.hud-dock button {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
 }
+/* Icons do not grow with the text, so the buttons around them need not either. */
+.map-tools button {
+  min-width: 46px;
+  min-height: 48px;
+}
 .map-tools svg,
+.hud-controls svg,
 .hud-dock svg {
   pointer-events: none;
   flex: none;
@@ -591,9 +555,10 @@ progress {
   font-size: 0.93rem;
   font-weight: 500;
   line-height: 1.2;
-  min-height: 48px;
   min-width: 0;
   padding: 5px 9px 5px 3px;
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 .quick-find svg {
   width: 18px;
@@ -618,26 +583,65 @@ progress {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.hud-dock {
-  bottom: var(--bottom);
+/* What the map says about itself, right below the search bar and beside the zoom buttons. It is
+   always in the page, so that a screen reader hears its text arrive. Empty it takes no space. */
+.map-notices {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  min-height: 0;
+  margin: 0 56px auto 0;
 }
+.map-notices:empty {
+  margin-top: -10px;
+}
+.hud-column .map__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  padding: 8px 12px;
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  pointer-events: auto;
+}
+.map__status:not(.notice) {
+  background: var(--bg);
+}
+.map__status span {
+  flex: 1 1 10rem;
+}
+/* It ends 18 px below the centre of the map: half of the column, corrected for its two margins. */
+.hud-dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(50% + (var(--top) - var(--bottom)) / 2 - 18px);
+}
+/* The row above the counter can be as high as the position, which has the 52 px between its two
+   sides. */
 .hud-controls {
-  width: 100%;
+  flex: none;
   gap: 6px;
+  container: controls / inline-size;
 }
 .hud-controls button {
   border-radius: 28px;
   min-width: 44px;
+  min-height: 44px;
   padding: 0 12px;
   font-size: 0.875rem;
   font-weight: 600;
+  line-height: 1.2;
 }
 .hud-controls .hud-icon {
+  flex: none;
   padding: 0;
-  margin-right: auto;
 }
 .hud-controls .hud-icon.is-active {
   color: var(--on-accent);
@@ -645,34 +649,61 @@ progress {
 }
 .hud-controls .hud-recenter {
   color: var(--accent);
-  flex: none;
   margin-left: auto;
+  max-width: calc(50% - 26px);
 }
 .hud-controls .hud-basemap {
   line-height: 1.2;
   font-size: 0.75rem;
   padding: 4px 9px;
+  max-width: calc(50% - 76px);
 }
 .hud-basemap svg {
   display: none;
 }
+/* The frame does not scroll, the body inside it does. Without a graphics chip (as in CI) Chromium
+   leaves a hole in the map when a box with its own background scrolls on top of it. */
 .rail-hud {
+  display: flex;
+  flex-direction: column;
   width: 100%;
+  container: counter / inline-size;
   border-radius: 20px;
   background: #17272e;
   color: #faffff;
   box-shadow: var(--shadow);
   pointer-events: auto;
-  padding: 13px 16px;
   font-size: 0.875rem;
   line-height: 1.3;
   font-variant-numeric: tabular-nums;
-  max-height: calc(50dvh - var(--bottom) - 18px);
-  overflow: auto;
-  overscroll-behavior: contain;
+  min-height: 0;
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
+.rail-hud__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 13px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* The hidden texts scroll with the rest. Below the window, a screen reader that reaches them
+     would move the whole app. */
+  position: relative;
+}
+.rail-hud__body > * {
+  flex: none;
+}
+/* Without data there is no reading: what went wrong comes first. */
+.is-empty .hud-notices {
+  order: -1;
+}
+/* First in the card, so its space is below it. Not every notice has a button to give it some. */
+.is-empty .hud-notice {
+  margin: 0 0 8px;
+}
 .rail-hud button {
+  min-height: 44px;
   color: inherit;
   border: 0;
   padding: 0;
@@ -685,8 +716,16 @@ progress {
 .rail-hud p {
   margin: 5px 0;
 }
+/* "Auto" stands beside the name and the line above it, so the name goes up into that line's space.
+   A longer mode stands beside the name only. */
 .hud-head {
+  --beside: 80px;
+  --above: 16px;
   position: relative;
+}
+.hud-head:has(.is-long) {
+  --beside: 0px;
+  --above: 0px;
 }
 .hud-stats {
   display: flex;
@@ -696,11 +735,8 @@ progress {
   color: var(--mint);
   font-weight: 580;
   flex-wrap: wrap;
-  padding-right: 80px;
+  padding-right: var(--beside);
   pointer-events: none;
-}
-.hud-head:has(.route-mode.is-long) .hud-stats {
-  padding-right: 49%;
 }
 .hud-live:before,
 .hud-wait:before,
@@ -728,16 +764,18 @@ progress {
   justify-content: space-between;
   width: 100%;
   font-weight: 650;
-  margin-top: -16px;
+  margin-top: calc(-1 * var(--above));
 }
 .route-name {
-  padding-top: 18px;
+  padding-top: calc(1.125 * var(--above));
   font-size: 1.28rem;
   line-height: 1.25;
   letter-spacing: -0.4px;
 }
 .route-mode {
   display: flex;
+  /* Beside the first line of a long name, so that the sign of a lock stays in view. */
+  align-self: flex-start;
   align-items: center;
   gap: 4px;
   justify-content: center;
@@ -745,11 +783,19 @@ progress {
   padding: 6px 10px;
   border-radius: 12px;
   min-height: 42px;
+  /* Not so narrow that it would break a word. */
+  min-width: min-content;
   max-width: 47%;
+  overflow-wrap: break-word;
   font-size: 0.8rem;
 }
 .route-mode svg {
+  flex: none;
   width: 17px;
+}
+.mode-brief,
+.hud-lock svg {
+  display: none;
 }
 .hud-lock {
   color: var(--mint);
@@ -758,32 +804,45 @@ progress {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 5px;
 }
 .rail-hud .hud-reading {
   align-items: baseline;
+  /* At the top of its row: company names of several lines must not push the milepost down. */
+  align-self: flex-start;
   gap: 6px;
 }
+/* Its size also follows the width of the card (cqw), so that large text never cuts off a digit of
+   a milepost such as 201.060. */
 .hud-mp {
-  font-size: clamp(2.1rem, 10vw, 2.75rem);
+  font-size: min(clamp(2.1rem, 10vw, 2.75rem), 17cqw);
   letter-spacing: -1.5px;
   font-weight: 680;
   line-height: 1.12;
   white-space: nowrap;
 }
 .mp-prefix {
-  font-size: 1.18rem;
+  font-size: min(1.18rem, 10cqw);
   font-weight: 600;
   color: var(--soft);
+  white-space: nowrap;
 }
+/* Beside the milepost while there is room for its longest word, otherwise below it. */
 .hud-company {
+  flex: 1 1 3rem;
+  max-width: 100%;
   color: var(--soft);
   text-align: right;
   line-height: 1.3;
 }
 .hud-company .company-label {
   margin: 2px 0 2px 6px;
+}
+.hud-company .company-label > span:last-child {
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 .hud-company .company-swatch {
   background: var(--company-dark);
@@ -812,15 +871,39 @@ progress {
 .rail-hud .hud-warning {
   width: 100%;
   justify-content: flex-start;
+  padding: 3px 0;
   font-weight: 600;
 }
-.hud-notice,
-.caution {
+/* Above another line the warning is no higher than its words: a phone held sideways has no room to
+   spare. A tap still has 44 px, because that line below it is no button. */
+.rail-hud .hud-warning:has(+ .caution) {
+  position: relative;
+  min-height: 28px;
+}
+.rail-hud .hud-warning:focus-visible {
+  /* Clear of the line below it. */
+  outline-offset: 0;
+}
+.rail-hud .hud-warning:has(+ .caution)::after {
+  position: absolute;
+  inset: 0 0 auto;
+  height: max(100%, 44px);
+  content: '';
+}
+.rail-hud .caution {
+  margin-bottom: 2px;
+}
+.hud-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 14px;
   margin-top: 6px;
 }
-.hud-notice button,
-.rail-hud .retry-gps,
-.rail-hud > button {
+/* Mint is for the dark card only: the same notices also appear in the light sheets. */
+.rail-hud .hud-notice button,
+.rail-hud button.hud-notice,
+.rail-hud .retry-gps {
   color: var(--mint);
   font-weight: 600;
 }
@@ -881,7 +964,7 @@ progress {
   font-weight: 650;
   padding: 0 15px;
 }
-.is-exploring .rail-hud {
+.is-exploring .rail-hud__body {
   padding: 10px 14px;
 }
 .is-exploring .gps-panel {
@@ -890,7 +973,9 @@ progress {
   align-items: center;
   gap: 1px 8px;
 }
+/* Here the line above the name is short, so it also fits beside a long mode. */
 .is-exploring .hud-head {
+  --above: 16px;
   flex: 1;
   min-width: 46%;
 }
@@ -925,7 +1010,7 @@ progress {
   margin: 0;
 }
 .is-exploring .hud-mp {
-  font-size: 1.32rem;
+  font-size: min(1.32rem, 12cqw);
   letter-spacing: -0.5px;
 }
 .is-exploring .mp-prefix {
@@ -938,21 +1023,26 @@ progress {
   width: 100%;
   font-size: 0.8rem;
 }
+/* An open asset panel takes the lower half. The counter moves up to the search bar. */
+.is-inspecting .hud-column {
+  bottom: calc(50% + 25px);
+  justify-content: flex-start;
+}
 .is-inspecting .hud-dock {
-  top: calc(var(--top) + 60px);
-  bottom: auto;
+  max-height: none;
+}
+/* What was tapped takes the place of the buttons, and the counter that of the messages. */
+.is-inspecting .map-notices {
+  display: none;
 }
 .is-inspecting .hud-controls {
   position: fixed;
-  bottom: var(--bottom);
-  left: var(--inset);
-  right: var(--inset);
-  width: auto;
+  inset: auto var(--inset) var(--bottom);
   max-width: 405px;
   margin: auto;
 }
-.is-inspecting .rail-hud {
-  max-height: calc(50dvh - var(--top) - 85px);
+.map__attribution a {
+  color: inherit;
 }
 .rail-app .map__attribution {
   position: absolute;
@@ -967,29 +1057,81 @@ progress {
   line-height: 1.23;
   text-align: center;
 }
+/* The space for the zoom buttons: from the search bar, with the name of the chosen company, down to
+   the row with the location button. In a wide window they lie beside the column with all of these,
+   and the space goes down to the credits. */
 .rail-app .maplibregl-ctrl-bottom-right {
-  bottom: auto;
-  top: calc(var(--top) + 85px);
+  top: calc(var(--top) + var(--tools, 50px) + var(--name, 0px) + 10px);
+  right: var(--inset);
+  bottom: calc(var(--bottom) + var(--dock, 40%) + var(--buttons, 44px) + 18px);
+  width: 44px;
+  container: zoom / size;
 }
-.rail-app .maplibregl-ctrl-group {
+@media (min-width: 540px) {
+  .rail-app .maplibregl-ctrl-bottom-right {
+    bottom: var(--bottom);
+  }
+}
+.rail-app .maplibregl-ctrl.maplibregl-ctrl-group {
+  margin: 0;
   overflow: hidden;
   border-radius: 12px;
 }
+/* Large text leaves less space, and the buttons get lower. Before they are too low for a finger
+   they go: the map also zooms with two fingers, a double tap or the keyboard. */
 .rail-app .maplibregl-ctrl-group button {
-  min-height: 44px;
-  min-width: 44px;
+  width: 44px;
+  min-width: 0;
+  height: min(44px, 50cqh);
+  min-height: 0;
+}
+@container zoom (max-height: 59px) {
+  .rail-app .maplibregl-ctrl-group {
+    display: none;
+  }
+}
+/* The group clips what lies outside its rounded frame, so the ring goes inside the button, which
+   is white in both themes. With `:focus` too: MapLibre's own rule has it and loads later. */
+.rail-app .maplibregl-ctrl-group button:focus:focus-visible {
+  outline: 3px solid #0b4f9e;
+  outline-offset: -4px;
+  box-shadow: none;
+}
+/* These lie on the map, whose roads and places stay pale in the dark theme: a band in the
+   background's colour on both sides of the ring sets it off. */
+.rail-app .layer-button:focus-visible,
+.hud-controls button:focus-visible {
+  box-shadow: 0 0 0 7px var(--bg);
+}
+/* The map fills the page: its ring goes along the inside of the edge, in two colours, because
+   the roads and places below it stay pale in the dark theme too. */
+.map__canvas:has(canvas:focus-visible)::after {
+  position: absolute;
+  inset: 0;
+  box-shadow:
+    inset 0 0 0 4px var(--accent),
+    inset 0 0 0 6px var(--bg);
+  pointer-events: none;
+  content: '';
 }
 .is-inspecting .maplibregl-ctrl-bottom-right {
   visibility: hidden;
 }
-@media (max-width: 365px) {
-  .rail-app {
-    --bottom: calc(56px + env(safe-area-inset-bottom));
+/* A phone page at 200 %: the search button keeps its icon and its name. */
+@media (max-width: 279px) {
+  .quick-find span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
   }
+}
+@media (max-width: 365px) {
   .map-tools .quick-find {
     font-size: 0.85rem;
   }
-  .rail-hud {
+  .rail-hud__body {
     padding: 10px 12px;
   }
   .hud-controls .hud-recenter span {
@@ -1008,26 +1150,44 @@ progress {
 }
 @media (max-height: 650px) {
   .hud-controls .hud-basemap {
-    margin-right: auto;
-  }
-  .hud-controls .hud-icon {
-    margin-right: 0;
-  }
-  .hud-controls .hud-recenter {
     padding: 0;
   }
-  .hud-recenter span {
+  .hud-basemap svg {
+    display: block;
+  }
+  .hud-basemap span {
     display: none;
   }
-  .hud-controls {
-    position: absolute;
-    bottom: calc(100% + 6px);
+  .mode-full {
+    display: none;
   }
-  /* At larger font sizes the button row can reach the GPS dot. Keep
-     shortcuts at the sides so the centre remains clear for dragging. */
+  .mode-brief {
+    display: inline;
+  }
+  .hud-head:has(.mode-full) {
+    --beside: 80px;
+    --above: 16px;
+  }
+  .rail-hud .hud-warning {
+    font-size: 0.8rem;
+  }
+  .hud-metrics {
+    padding-top: 6px;
+    margin-top: 5px;
+  }
+}
+/* Large text: with their labels the buttons would be higher than the panels leave room for. */
+@container controls (max-width: 15.5rem) {
+  .hud-controls .hud-recenter,
   .hud-controls .hud-basemap {
     padding: 0;
-    width: 44px;
+  }
+  .hud-controls .hud-recenter span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
   }
   .hud-basemap svg {
     display: block;
@@ -1036,30 +1196,81 @@ progress {
     display: none;
   }
 }
-.rail-app .map__status {
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: max-content;
-  max-width: 80%;
-  background: var(--bg);
-  padding: 10px;
-  border-radius: 12px;
+/* Large text or a very narrow card. The mode is enough, its reason is on the route sheet, a lock
+   shows its sign instead of its words, and either stands beside the name only. */
+@container counter (max-width: 18rem) {
+  .mode-full {
+    display: none;
+  }
+  .mode-brief {
+    display: inline;
+  }
+  .hud-lock svg {
+    display: block;
+  }
+  .hud-lock span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .rail-hud .hud-head {
+    --beside: 0px;
+    --above: 0px;
+  }
+  .hud-company .company-label {
+    gap: 5px;
+  }
+  .hud-company .company-swatch {
+    flex-basis: 14px;
+    width: 14px;
+  }
+  .hud-metrics {
+    font-size: 0.8rem;
+  }
 }
 .rail-app .map__tap {
   position: absolute;
+  z-index: 3;
   bottom: calc(var(--bottom) + 54px);
   left: 14px;
   max-width: min(390px, calc(100% - 28px));
-  max-height: 40dvh;
-  overflow: auto;
+  max-height: min(40dvh, calc(50dvh - 124px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--bg);
   padding: 14px;
   border-radius: 12px;
   box-shadow: 0 5px 25px #0003;
 }
-.map__tap > button {
+/* All of the text scrolls, also its first line: with large text that one alone fills the panel.
+   The close button stays in reach in the corner, where the text leaves it free at first. */
+.map__tap-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.map__tap h4::before {
   float: right;
+  width: 52px;
+  height: 34px;
+  content: '';
+}
+.map__tap > button {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  background: var(--bg);
+}
+/* An icon does not grow with the text, so the button around it need not either. */
+.map__tap > button,
+.sheet-header button {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
 }
 .hud-sheet {
   position: fixed;
@@ -1118,31 +1329,30 @@ progress {
   cursor: pointer;
   padding: 12px 0;
 }
-.rail-app .map > .notice {
-  position: absolute;
-  top: calc(var(--top) + 64px);
-  left: 14px;
-  max-width: min(390px, calc(100% - 80px));
-  font-size: 12px;
-}
-
 .feature-facts {
   margin: 0.75rem 0;
 }
+/* Side by side, or with large text one below the other. */
 .feature-facts > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  gap: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
   padding: 0.55rem 0;
   border-bottom: 1px solid var(--border);
 }
 .feature-facts dt {
+  flex: 1 1 6rem;
   color: var(--muted);
+  overflow-wrap: break-word;
 }
 .feature-facts dd {
+  flex: 1.25 1 7.5rem;
   margin: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+.asset-panel .feature-details > :first-child {
+  margin-top: 0;
 }
 .feature-source {
   margin-top: 1rem;
@@ -1167,79 +1377,178 @@ progress {
 }
 .asset-panel .sheet-header {
   flex-shrink: 0;
-  padding: 10px 0;
-  background: var(--bg);
+  margin-bottom: 0;
+  padding: 0 0 8px;
 }
-@media (max-height: 500px) and (min-width: 640px) {
+/* Sideways phones: the column stands beside the position and ends 24 px left of it. The buttons
+   and the panels for what is tapped are on the other side. */
+@media (max-height: 500px) and (min-width: 480px) {
   .rail-app {
-    --inset: max(9px, env(safe-area-inset-left));
-    --bottom: calc(36px + env(safe-area-inset-bottom));
+    --inset: max(9px, env(safe-area-inset-left), env(safe-area-inset-right));
+    --bottom: calc(var(--credits, 18px) + 10px);
   }
-  .map-tools,
-  .hud-dock,
-  .is-inspecting .hud-dock {
-    max-width: min(310px, 46vw);
-    left: var(--inset);
+  .hud-column,
+  .is-inspecting .hud-column {
     right: auto;
-    width: 100%;
-    margin: 0;
-  }
-  .is-inspecting .hud-dock {
     bottom: var(--bottom);
-    top: auto;
-  }
-  .hud-dock .hud-controls,
-  .is-inspecting .hud-controls {
-    position: static;
-    width: auto;
+    justify-content: space-between;
+    width: min(19.4rem, calc(50% - var(--inset) - 24px));
     max-width: none;
     margin: 0;
   }
-  .hud-controls .hud-basemap {
-    width: auto;
-    padding: 4px 9px;
-    max-width: 60%;
+  /* The search text can be wider than the counter: the position is lower on the screen. */
+  .map-tools {
+    width: min(19.4rem, calc(100vw - 2 * var(--inset) - 62px));
+    margin-bottom: 0;
   }
-  .hud-basemap svg {
-    display: none;
+  .hud-dock {
+    max-height: none;
+    margin-top: var(--name, 0px);
   }
-  .hud-basemap span {
-    display: inline;
+  /* Above the counter, so that the message and the panels on the other side stay free. */
+  .hud-filter-label {
+    right: auto;
+    left: 0;
+    max-width: min(65%, calc(50vw - var(--inset)));
   }
-  .hud-controls .hud-icon {
-    margin-right: auto;
+  /* On the free half of the map. What holds the message stays below the search bar, which is
+     higher with large text, and has no height itself. */
+  .map-notices,
+  .map-notices:empty {
+    position: relative;
+    height: 0;
+    margin: -10px 0 auto;
   }
-  .rail-hud,
-  .is-inspecting .rail-hud {
-    max-height: calc(100dvh - var(--top) - var(--bottom) - 114px);
-    padding: 9px 13px;
+  .hud-column .map__status {
+    position: absolute;
+    top: 10px;
+    left: calc(50vw - var(--inset) + 24px);
+    width: min(305px, calc(50vw - var(--inset) - 78px));
+    max-height: calc(100dvh - var(--top) - var(--bottom) - 74px - 2.5rem);
+  }
+  .hud-controls,
+  .is-inspecting .hud-controls {
+    position: fixed;
+    inset: auto var(--inset) var(--bottom) auto;
+    justify-content: flex-end;
+    width: calc(50vw - var(--inset) - 24px);
+    max-width: none;
+    margin: 0;
+  }
+  /* Here the position is not between the buttons, so each can be as wide as its label. */
+  .hud-controls .hud-recenter {
+    max-width: none;
+    margin-left: 0;
+    padding: 0 10px;
+  }
+  .rail-hud__body {
+    padding: 7px 13px;
   }
   .hud-mp {
-    font-size: 2.1rem;
-  }
-  .hud-metrics {
-    padding-top: 6px;
-    margin-top: 5px;
-  }
-  .rail-app .map__tap,
-  .asset-panel {
-    width: min(305px, 45vw);
-    left: auto;
-    right: 10px;
-    bottom: var(--bottom);
-    max-height: 68dvh;
+    font-size: min(2.1rem, 17cqw);
   }
   .rail-app .maplibregl-ctrl-bottom-right {
     top: 8px;
+    bottom: calc(var(--bottom) + var(--buttons, 44px) + 8px);
   }
+  /* Fixed, like the buttons below it: in a window under 300 px high the app is higher than the
+     window. The search bar grows with large text and then reaches over the middle, so the panel
+     gets lower. At 200 % it may lie over the lower edge of the bar, never over its buttons'
+     centres. */
+  .rail-app .map__tap,
   .asset-panel {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+    position: fixed;
     left: auto;
-    right: 14px;
-    width: min(305px, 45vw);
-    max-height: 65dvh;
+    right: var(--inset);
+    bottom: calc(var(--bottom) + 52px);
+    width: min(305px, calc(50% - var(--inset) - 24px));
+    max-height: calc(min(65dvh, 100dvh - var(--bottom) - 60px) - max(0px, 2rem - 32px));
+  }
+}
+/* In the narrower ones the search bar always reaches over the middle. */
+/* Phones held sideways inside the browser's bars. Smaller gaps leave the milepost whole below a
+   warning of three lines. */
+@media (max-height: 330px) and (min-width: 480px) {
+  .hud-column {
+    gap: 6px;
+  }
+  .map-tools button {
+    min-height: 44px;
+  }
+  .map-notices,
+  .map-notices:empty {
+    margin-top: -6px;
+  }
+  .hud-column .map__status {
+    top: 6px;
+    max-height: calc(100dvh - var(--top) - var(--bottom) - 62px - 2.5rem);
+  }
+  .rail-hud__body {
+    padding: 5px 13px;
+  }
+  .hud-value {
+    margin-top: 2px;
+  }
+  .hud-metrics {
+    margin-top: 3px;
+    padding-top: 4px;
+  }
+}
+@media (max-height: 500px) and (min-width: 480px) and (max-width: 639px) {
+  .rail-app .map__tap,
+  .asset-panel {
+    max-height: calc(100dvh - var(--top) - var(--bottom) - 112px);
+  }
+  .map__tap h4 {
+    font-size: 0.9rem;
+    line-height: 1.25;
+  }
+}
+/* The smallest phones, inside the browser's bars: what was tapped takes the place of the buttons.
+   Its panel stays below the middle of the map. */
+@media (max-height: 520px) and (max-width: 479px) {
+  .is-inspecting .hud-controls {
+    visibility: hidden;
+  }
+  .rail-app .map__tap,
+  .asset-panel {
+    bottom: var(--bottom);
+    max-height: calc(50dvh - var(--bottom) - 12px);
+  }
+}
+/* Pages zoomed to 300 or 400 %: too small to keep the middle of the map free. The milepost comes
+   first, and the map zooms with two fingers, a double tap or the keyboard. */
+@media (max-height: 420px) and (max-width: 479px) {
+  .hud-dock {
+    max-height: none;
+  }
+  /* The name of the chosen company takes no line of its own: it goes into its button. */
+  .rail-app:has(.hud-filter-label) {
+    --name: 0px;
+  }
+  .layer-button {
+    flex-direction: column;
+    gap: 1px;
+  }
+  .hud-filter-label {
+    position: static;
+    padding: 0;
+    max-width: calc(100% - 8px);
+    background: none;
+    box-shadow: none;
+    font-size: 0.65rem;
+    line-height: 1.15;
+  }
+  .rail-app .maplibregl-ctrl-bottom-right {
+    display: none;
+  }
+  /* What was tapped takes the place of the counter until it is closed. */
+  .is-inspecting .hud-dock {
+    visibility: hidden;
+  }
+  .rail-app .map__tap,
+  .asset-panel {
+    max-height: calc(100% - var(--top) - var(--bottom) - 58px);
   }
 }
 
@@ -1256,6 +1565,8 @@ progress {
   overflow-wrap: anywhere;
 }
 .company-swatch {
+  /* High-contrast mode would replace the colour, which is all that a swatch shows. */
+  forced-color-adjust: none;
   display: inline-block;
   flex: 0 0 24px;
   width: 24px;
@@ -1274,6 +1585,30 @@ progress {
   }
   .company-swatch--shared {
     background: repeating-linear-gradient(90deg, var(--company-dark) 0 7px, transparent 7px 10px);
+  }
+}
+@media (forced-colors: active) {
+  .company-swatch {
+    border: 1px solid CanvasText;
+    height: 7px;
+  }
+  /* These two are shown by a shadow and by a background, which this mode removes. The border is a
+     band inside the ring: the map keeps its pale colours in a dark theme. */
+  .map__canvas:has(canvas:focus-visible)::after {
+    outline: 4px solid Highlight;
+    outline-offset: -4px;
+    border: 7px solid Canvas;
+  }
+  .hud-controls .hud-icon.is-active {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    outline-color: HighlightText;
+  }
+  /* Without the band around it, the ring of these buttons is seen best on the buttons themselves. */
+  .rail-app .layer-button:focus-visible,
+  .rail-app .hud-controls button:focus-visible {
+    outline-offset: -5px;
   }
 }
 .company-layers select {
@@ -1298,16 +1633,17 @@ progress {
 .mainline-chooser .field label {
   font-weight: 600;
 }
+/* On a narrow phone, or with large text, the field gets a row of its own. */
 .subdivision-search {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
 }
 .subdivision-search input {
-  flex: 1;
+  flex: 1 1 12rem;
   min-width: 0;
 }
 .subdivision-search button {
-  max-width: 42%;
   padding-inline: 0.6rem;
 }
 .subdivision-results button {
@@ -1327,6 +1663,12 @@ progress {
 .mainline-chooser button[aria-pressed='true'] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 9%, var(--bg));
+}
+/* Not by colour alone. A screen reader hears "pressed" already, so it skips the tick. */
+.mainline-chooser > button[aria-pressed='true']::before,
+.chooser__item button[aria-pressed='true']::before {
+  content: '✓ ';
+  content: '✓ ' / '';
 }
 .mainline-chooser > p,
 .mainline-chooser .chooser__text p {

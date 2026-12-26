@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { networkFromSnapshot } from '@cantre/core';
-import { setLang } from '../../src/i18n/index.js';
+import { setLang, t } from '../../src/i18n/index.js';
 import {
   findBySubdivision,
+  optionNow,
   parseMilepost,
   pinText,
   presentTap,
@@ -134,6 +135,16 @@ describe('subdivision labels (repeated names must be told apart)', () => {
     expect(subdivisionsOf(multi).map((o) => o.label)).toEqual(['Alpha Sub (CN, CPKC)', 'Yard']);
   });
 
+  it('shortens full operator names and leaves out an unknown one', () => {
+    const full = net({
+      chains: [
+        { ...alpha1, operators: ['Canadian National', 'Unknown'] },
+        chain('u', 'sub-u', 'Unmarked', 0, 100),
+      ].map((c) => (c.subdivisionNid === 'sub-u' ? { ...c, operators: ['Unknown'] } : c)),
+    });
+    expect(subdivisionsOf(full).map((o) => o.label)).toEqual(['Alpha Sub (CN)', 'Unmarked']);
+  });
+
   it('follows the language: labels are rebuilt when the language changes, and back', () => {
     setLang('en');
     const en = subdivisionsOf(twins).map((o) => o.label);
@@ -145,6 +156,16 @@ describe('subdivision labels (repeated names must be told apart)', () => {
     expect(subdivisionsOf(twins).map((o) => o.label)).toEqual(fr); // cached per language
     setLang('en');
     expect(subdivisionsOf(twins).map((o) => o.label)).toEqual(en);
+  });
+
+  it('gives a kept option in the language of the moment, or as it was when the data lost it', () => {
+    setLang('en');
+    const [kept] = subdivisionsOf(twins);
+    if (kept === undefined) throw new Error('expected an option');
+    setLang('fr');
+    expect(optionNow(twins, kept).label).toBe(subdivisionsOf(twins)[0]?.label);
+    expect(optionNow(twins, kept).label).not.toBe(kept.label);
+    expect(optionNow(net(), kept)).toBe(kept);
   });
 
   it('shows the label, not just the name, in a result line', () => {
@@ -186,6 +207,26 @@ describe('findBySubdivision', () => {
       throw new Error('expected pins');
     }
     expect(r.pins.map((p) => p.chainId)).toEqual(['a1', 'a2']);
+  });
+
+  it.each([0, 1])('gives a pin the weaker tier when reference point %i is unverified', (weak) => {
+    const one = interval('i', 'a1', [
+      [0, 10],
+      [2000, 12],
+    ]);
+    const anchors = one.anchors.map((a, i) =>
+      i === weak ? { ...a, tier: 'unverified' as const } : a,
+    );
+    const mixed = net({ chains: [alpha1], intervals: [{ ...one, anchors }] });
+    expect(findBySubdivision(mixed, 'sub-a', 11)).toMatchObject({
+      kind: 'pins',
+      pins: [{ tier: 'unverified' }],
+    });
+    // The same warning stands beside the milepost of a tapped point.
+    expect(presentTap(mixed, alpha1.pts[1] ?? ORIGIN, 'km').rows[0]?.tierNote).toBe(
+      t('tier.unverified'),
+    );
+    expect(presentTap(sample, alpha1.pts[1] ?? ORIGIN, 'km').rows[0]?.tierNote).toBeNull();
   });
 
   it('gives find.noInterval for a milepost in a gap, never an extrapolated pin', () => {
@@ -232,13 +273,15 @@ describe('pinText', () => {
     expect(text).toMatch(/latitude 50\.0\d{4}, longitude -99\.\d{5}/);
   });
 
-  it('writes the numbers with French separators when French is active', () => {
+  it('writes the milepost with a French comma and the coordinates as the search takes them', () => {
     setLang('fr');
     const r = findBySubdivision(sample, 'sub-b', 41.5);
     if (r.kind !== 'pins' || r.pins[0] === undefined) {
       throw new Error('expected a pin');
     }
-    expect(pinText(r.pins[0], 41.5)).toContain('41,50');
+    expect(pinText(r.pins[0], 41.5)).toMatch(
+      /41,50 à la latitude 50\.0\d{4}, longitude -99\.\d{5}$/,
+    );
   });
 });
 
@@ -249,7 +292,7 @@ describe('presentTap', () => {
     if (p === undefined) {
       throw new Error('no point');
     }
-    const m = presentTap(sample, p);
+    const m = presentTap(sample, p, 'km');
     expect(m.label).toBe('From map position, no GPS');
     expect(m.outside).toBe(false);
     const row = m.rows.find((r) => r.mpText !== null);
@@ -259,13 +302,92 @@ describe('presentTap', () => {
 
   it('gives a reason, not a milepost, for an uncalibrated track', () => {
     const bare = net({ chains: [alpha1] });
-    const m = presentTap(bare, alpha1.pts[1] ?? ORIGIN);
+    const m = presentTap(bare, alpha1.pts[1] ?? ORIGIN, 'km');
     expect(m.rows[0]?.mpText).toBeNull();
-    expect(m.rows[0]?.noMpText).toBeTruthy();
+    expect(m.rows[0]?.noMpText).toBe(
+      'This track has no reliable milepost reference, so it has no milepost of its own.',
+    );
+  });
+
+  it('says that a spot is past the last reference point, not that the line has none', () => {
+    const short = net({
+      chains: [alpha1],
+      intervals: [
+        interval('iv', 'a1', [
+          [1500, 11],
+          [2000, 12],
+        ]),
+      ],
+    });
+    expect(presentTap(short, alpha1.pts[1] ?? ORIGIN, 'km').rows[0]?.noMpText).toBe(
+      'Past the last reference point on this line, so it has no milepost here.',
+    );
+  });
+
+  it('names a discontinued track without a name as what it is', () => {
+    const closed = net({
+      segments: [
+        {
+          key: 'k',
+          chainId: null,
+          trackClass: 'Main',
+          status: 'Discontinued',
+          subdivisionNid: 'None',
+          subdivisionName: 'None',
+          operator: 'CN',
+          geoAccuracyM: null,
+          pts: alpha1.pts,
+        },
+      ],
+    });
+    expect(presentTap(closed, alpha1.pts[1] ?? ORIGIN, 'km').rows).toMatchObject([
+      {
+        subdivision: 'Unnamed line',
+        mpText: null,
+        noMpText: 'Discontinued in the source data, so it has no milepost.',
+      },
+    ]);
+    expect(subdivisionsOf(closed)).toEqual([
+      { nid: 'None', name: 'Unnamed line', label: 'Unnamed line (CN)' },
+    ]);
+  });
+
+  it('gives the distance in the units of the rest of the app', () => {
+    const at = { lat: (alpha1.pts[1] ?? ORIGIN).lat + 0.0001, lon: ORIGIN.lon };
+    expect(presentTap(sample, at, 'km').rows[0]?.offsetText).toBe('11 m from the track');
+    expect(presentTap(sample, at, 'mi').rows[0]?.offsetText).toBe('36 ft from the track');
+  });
+
+  it('lists tracks that read the same once, at the distance of the nearest', () => {
+    // Both Alpha tracks read MP 11.00 here; the second one is 30 m away.
+    const at = alpha1.pts[1] ?? ORIGIN;
+    expect(presentTap(sample, at, 'km').rows).toMatchObject([
+      { subdivision: 'Alpha Sub', mpText: 'MP 11.00', offsetText: '0 m from the track' },
+    ]);
+    // Without mileposts they share the same reason, so they are one row too.
+    expect(presentTap(net({ chains: [alpha1, alpha2] }), at, 'km').rows).toHaveLength(1);
+  });
+
+  it('keeps a track whose milepost differs, even on the same subdivision', () => {
+    const shifted = net({
+      chains: [alpha1, alpha2],
+      intervals: [
+        interval('iv-a1', 'a1', [
+          [0, 10],
+          [2000, 12],
+        ]),
+        interval('iv-a2', 'a2', [
+          [0, 20],
+          [2000, 22],
+        ]),
+      ],
+    });
+    const rows = presentTap(shifted, alpha1.pts[1] ?? ORIGIN, 'km').rows;
+    expect(rows.map((r) => r.mpText)).toEqual(['MP 11.00', 'MP 21.00']);
   });
 
   it('says nothing is near when no track is within reach', () => {
-    const m = presentTap(sample, { lat: 50.5, lon: -100 });
+    const m = presentTap(sample, { lat: 50.5, lon: -100 }, 'km');
     expect(m.rows).toEqual([]);
     expect(m.outside).toBe(false);
   });
@@ -277,11 +399,11 @@ describe('presentTap', () => {
         throw new Error('boom');
       },
     };
-    expect(() => presentTap(broken, ORIGIN)).toThrow('boom');
+    expect(() => presentTap(broken, ORIGIN, 'km')).toThrow('boom');
   });
 
   it('flags a point outside Canada instead of throwing', () => {
-    const m = presentTap(sample, { lat: 0, lon: 0 });
+    const m = presentTap(sample, { lat: 0, lon: 0 }, 'km');
     expect(m.outside).toBe(true);
     expect(m.rows).toEqual([]);
   });

@@ -1,14 +1,12 @@
-import {
-  MATCH_CONFIG,
-  assetsAlong,
-  metresToMiles,
-  milesToKilometres,
-  milesToMetres,
-} from '@cantre/core';
-import type { AnchorTier, Candidate, Lock, NetworkAsset, NetworkView, Result } from '@cantre/core';
+import { MATCH_CONFIG, milesToKilometres } from '@cantre/core';
+import type { AnchorTier, Candidate, Lock, NetworkView, Result } from '@cantre/core';
 import type { AssetDetails } from '@cantre/data-client';
-import { getLang, t } from '../i18n/index.js';
+import { t } from '../i18n/index.js';
+import { companiesOf, operatorMarks } from './companies.js';
+import { dayText } from './dates.js';
 import type { Settings } from './settings.js';
+import { lineName, noMilepostText, saysNoMilepost } from './tracks.js';
+import { fmt, shortDistance, trackDistance } from './units.js';
 
 /**
  * Turns the matcher's `Result` into the text the status card shows (spec §2, §7).
@@ -21,15 +19,16 @@ import type { Settings } from './settings.js';
  * - A `MATCHED_SUBDIVISION` card is labelled from `Result.rangeGroup`, the tracks the range is
  *   about, never from `Result.candidates`: a different railway that fits is another route and is
  *   reported as one ("Other routes also fit here"), never merged into the range's labels.
- * - `STALE` shows the last milepost only from `Result.historical`, prefixed "Last known" and
+ * - `STALE` shows the last milepost only from `Result.historical`, with the name of its line,
+ *   because the same number exists on every line. It is prefixed "Last known" and
  *   suffixed "(historical)". The current `Result.milepost` is null on STALE and is never faked.
  * - A calibrated milepost of 0 is "MP 0.00". A null milepost is never rendered as 0.
- * - Mileposts are the published marker numbers, in miles, and are never converted. Distances
- *   (the band, asset distances) follow the units setting: miles, or kilometres by
- *   `milesToKilometres`, always labelled. Metres stay metres, labelled "m".
+ * - Mileposts are the published marker numbers, in miles, and are never converted. The band, the
+ *   GPS accuracy and the distance to the track follow the units setting, always labelled.
  */
 
-/** Optional facts the `Result` does not carry. `snapshotDate` is the dataset's dated name. */
+/** Optional facts the `Result` does not carry. `snapshotDate` is the day (YYYY-MM-DD, UTC) on
+ * which the government files were retrieved. The records in them are older. */
 export type PresentMeta = { readonly snapshotDate?: string | null };
 
 /** One route the user may pick. `lock` is null for a track that is not part of a chain. */
@@ -57,6 +56,8 @@ export type CardModel = {
   readonly singleRoute: SingleRoute | null;
   readonly subdivision: string | null;
   readonly operator: string | null;
+  /** A line has more than one operator on record. Which one runs at this place is not known. */
+  readonly severalOperators: boolean;
   readonly trackClass: string | null;
   readonly mpText: string | null;
   /** Only on MATCHED_SUBDIVISION: the range, or "no single MP". */
@@ -78,21 +79,8 @@ export type CardModel = {
   readonly choices: readonly Choice[];
 };
 
-/** Digits after the decimal point for mileposts and distances (0.01 mi is about 16 m). */
+/** Digits after the decimal point for mileposts and the band (0.01 mi is about 16 m). */
 const DIGITS = 2;
-
-/**
- * A number with fixed decimals in the active language's separator, without thousands grouping.
- * "-0.00" is written "0.00": a value that rounds to zero is zero, not negative.
- */
-export function fmt(value: number, digits: number): string {
-  const text = new Intl.NumberFormat(getLang() === 'fr' ? 'fr-CA' : 'en-CA', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-    useGrouping: false,
-  }).format(value);
-  return text.replace(/^[-−](0[.,]?0*)$/, '$1');
-}
 
 /** Short tier name used inside sentences. */
 const tierShort = (tier: AnchorTier): string => t(`tier.short.${tier}`);
@@ -166,9 +154,14 @@ function lockTextOf(result: Result, net: NetworkView): string | null {
     lock.kind === 'chain'
       ? net.chains.find((c) => c.id === lock.chainId || c.chainBaseId === lock.chainId)
       : [...net.chains, ...net.segments].find((c) => c.subdivisionNid === lock.subdivisionNid);
-  const fallback = lock.kind === 'chain' ? lock.chainId : lock.subdivisionNid;
+  const name = known?.subdivisionName ?? loaded?.subdivisionName;
   return t('lock.locked', {
-    name: known?.subdivisionName ?? loaded?.subdivisionName ?? fallback,
+    name:
+      name === undefined
+        ? lock.kind === 'chain'
+          ? lock.chainId
+          : lock.subdivisionNid
+        : lineName(name),
   });
 }
 
@@ -197,8 +190,9 @@ function routeKey(c: Candidate): string {
 function ambiguousOf(
   result: Result,
   status: Result['status'],
+  units: Settings['units'],
 ): { choices: readonly Choice[]; singleRoute: SingleRoute | null; headline?: string } {
-  const choices = choicesOf(result.candidates);
+  const choices = choicesOf(result.candidates, units);
   if (status !== 'AMBIGUOUS_ROUTE' || choices.length >= 2) {
     return { choices, singleRoute: null };
   }
@@ -222,7 +216,10 @@ function ambiguousOf(
  * (shown but not lockable). Locking uses the base chain id, which the matcher's lock accepts for
  * every piece of the route, so crossing a gap inside one route is not a silent switch.
  */
-export function choicesOf(candidates: readonly Candidate[]): readonly Choice[] {
+export function choicesOf(
+  candidates: readonly Candidate[],
+  units: Settings['units'],
+): readonly Choice[] {
   const byKey = new Map<string, Choice>();
   const nearest = new Map<string, number>(); // metres, the best residual seen per route
   for (const c of candidates) {
@@ -234,10 +231,10 @@ export function choicesOf(candidates: readonly Candidate[]): readonly Choice[] {
     }
     byKey.set(key, {
       key,
-      operator: c.operator,
-      subdivision: c.subdivisionName,
+      operator: operatorMarks([c.operator]),
+      subdivision: lineName(c.subdivisionName),
       trackClass: c.trackClass,
-      residualText: residualTextOf(c.residualM),
+      residualText: residualTextOf(c.residualM, units),
       lock: base === null ? null : { kind: 'chain', chainId: base },
     });
     nearest.set(key, c.residualM);
@@ -245,14 +242,20 @@ export function choicesOf(candidates: readonly Candidate[]): readonly Choice[] {
   return [...byKey.values()];
 }
 
-/** "off-track 3.1 m": the cross-track distance, metres. A residual, not an accuracy. */
-function residualTextOf(residualM: number): string {
-  return t('card.residual', { value: fmt(residualM, 1) });
+/** "off-track 10 ft": the cross-track distance. A residual, not an accuracy. Input metres. */
+function residualTextOf(residualM: number, units: Settings['units']): string {
+  return t('card.residual', trackDistance(residualM, units));
 }
 
-/** The reasons as text, in the matcher's order. */
-const reasonTexts = (result: Result): readonly string[] =>
-  result.reasons.map((r) => t(`reason.${r}`));
+/** The reasons as text, in the matcher's order. Why the matched track has no milepost comes last:
+ * past its last reference point the matcher gives no reason, and it does not know closed lines. */
+function reasonTexts(result: Result, net: NetworkView): readonly string[] {
+  const { chosen, status } = result;
+  const noMilepost =
+    status === 'MATCHED' && chosen !== null ? noMilepostText(net, chosen, result) : null;
+  const others = result.reasons.filter((r) => noMilepost === null || !saysNoMilepost(r));
+  return [...others.map((r) => t(`reason.${r}`)), ...(noMilepost === null ? [] : [noMilepost])];
+}
 
 /** "MP 112.43", or null when the milepost is not calibrated (a null is never a zero). */
 function mpTextOf(result: Result): string | null {
@@ -260,11 +263,14 @@ function mpTextOf(result: Result): string | null {
   return mp?.kind === 'calibrated' ? t('card.mp', { value: fmt(mp.mp, DIGITS) }) : null;
 }
 
-/** "MP 112.40 to 112.46", or null without a range. */
+/** "MP 112.40 to 112.46", or "MP 112.40 on each possible track", or null without a range. */
 function rangeTextOf(range: Result['mpRange']): string | null {
-  return range === null
-    ? null
-    : t('card.range', { lower: fmt(range.lowerMp, DIGITS), upper: fmt(range.upperMp, DIGITS) });
+  if (range === null) return null;
+  const lower = fmt(range.lowerMp, DIGITS);
+  const upper = fmt(range.upperMp, DIGITS);
+  return lower === upper
+    ? t('card.rangeSame', { value: lower })
+    : t('card.range', { lower, upper });
 }
 
 /** The anchors line for a MATCHED milepost, or for a range, or null. */
@@ -293,6 +299,14 @@ function tierOf(
     : { tierBadge: null, tierText: null };
 }
 
+/** The railways on record for the tracks of one line, by their marks. `A+B` is one track with two. */
+const operatorsOf = (
+  tracks: readonly Candidate[],
+): Pick<CardModel, 'operator' | 'severalOperators'> => ({
+  operator: tracks.length ? operatorMarks(tracks.map((track) => track.operator)) : null,
+  severalOperators: companiesOf(tracks.flatMap((track) => track.operator.split('+'))).length > 1,
+});
+
 /**
  * Distinct routes among the candidates, other than the ones the card is about (`own`: the matched
  * track's route, or every route of a MATCHED_SUBDIVISION group).
@@ -309,11 +323,17 @@ function alsoFitTextOf(result: Result, own: readonly Candidate[]): string | null
   return others > 0 ? t('card.alsoFit', { count: others }) : null;
 }
 
+/** The day the government files were retrieved, when known, else the version of the data. */
+function vintageOf(retrieved: string | null, version: string): string {
+  if (retrieved !== null) return t('data.retrieved', { date: dayText(retrieved) });
+  return version === '' ? t('data.unknown') : t('data.version', { version });
+}
+
 /**
  * Builds the card from a result.
  *
  * Pure: the same inputs give the same model. `net` is accepted for the dataset version fallback;
- * `meta.snapshotDate` is the dataset's dated name shown as the vintage (D8).
+ * `meta.snapshotDate` is shown as the day the source files were retrieved (D8).
  */
 export function present(
   result: Result,
@@ -322,23 +342,24 @@ export function present(
   meta: PresentMeta = {},
 ): CardModel {
   const { status } = result;
-  // The dated snapshot name when known; else the version of the data that produced the result.
   const version = result.datasetVersion === '' ? net.datasetVersion : result.datasetVersion;
-  const vintage = meta.snapshotDate ?? version;
   const base = {
     headline: t(`status.${status}`),
     singleRoute: null as SingleRoute | null,
-    vintageText: vintage === '' ? t('data.unknown') : t('data.version', { date: vintage }),
-    reasons: reasonTexts(result),
+    vintageText: vintageOf(meta.snapshotDate ?? null, version),
+    reasons: reasonTexts(result, net),
     lockText: lockTextOf(result, net),
     mpNote: settings.units === 'km' ? t('card.mpMiles') : null,
     accuracyText:
-      result.accuracyM === null ? null : t('card.accuracy', { value: fmt(result.accuracyM, 0) }),
+      result.accuracyM === null
+        ? null
+        : t('card.accuracy', shortDistance(result.accuracyM, settings.units)),
     fixAgeText: result.fixAgeMs === null ? null : fixAgeTextOf(result.fixAgeMs),
   };
   const none = {
     subdivision: null,
     operator: null,
+    severalOperators: false,
     trackClass: null,
     mpText: null,
     rangeText: null,
@@ -358,15 +379,15 @@ export function present(
       return {
         ...base,
         ...none,
-        subdivision: chosen?.subdivisionName ?? null,
-        operator: chosen?.operator ?? null,
+        subdivision: chosen === null ? null : lineName(chosen.subdivisionName),
+        ...operatorsOf(chosen === null ? [] : [chosen]),
         trackClass: chosen?.trackClass ?? null,
         mpText,
         bandText:
           mpText === null || result.mpBandMi === null
             ? null
             : bandTextOf(result.mpBandMi, settings.units),
-        residualText: chosen === null ? null : residualTextOf(chosen.residualM),
+        residualText: chosen === null ? null : residualTextOf(chosen.residualM, settings.units),
         anchorsText: anchorsTextOf(result),
         alsoFitText: alsoFitTextOf(result, chosen === null ? [] : [chosen]),
         ...tierOf(result.tier, mpText !== null),
@@ -382,8 +403,8 @@ export function present(
       return {
         ...base,
         ...none,
-        subdivision: subs.size === 1 ? (cs[0]?.subdivisionName ?? null) : null,
-        operator: sharedOrJoined(cs.map((c) => c.operator)),
+        subdivision: subs.size === 1 && cs[0] ? lineName(cs[0].subdivisionName) : null,
+        ...operatorsOf(cs),
         trackClass: sharedOrJoined(cs.map((c) => c.trackClass)),
         rangeText: ranged ?? t('card.noSingleMp'),
         bandText:
@@ -400,16 +421,18 @@ export function present(
       return {
         ...base,
         ...none,
-        ...ambiguousOf(result, status),
+        ...ambiguousOf(result, status, settings.units),
       };
     case 'STALE': {
       const past = result.historical;
       const lastValue = past === null ? null : (mpTextOf(past) ?? rangeTextOf(past.mpRange));
+      const track = past?.chosen ?? past?.rangeGroup[0];
+      const place = [track && lineName(track.subdivisionName), lastValue].filter(Boolean).join(' ');
       return {
         ...base,
         ...none,
         historical: true,
-        mpText: lastValue === null ? null : t('card.lastKnown', { value: lastValue }),
+        mpText: lastValue === null ? null : t('card.lastKnown', { place }),
         ...tierOf(past?.tier ?? null, lastValue !== null),
       };
     }
@@ -449,9 +472,9 @@ function chainPosition(r: Result | null): { chain: string; s: number } | null {
  * Formula: Δs = s_cur - s_prev, metres. Known only when both results are `MATCHED`, fresh
  * (`fixAgeMs` <= `staleAfterMs`), on the same `chainBaseId`, and |Δs| >= `minStepM`
  * (default 10 m, D5). One fix has no direction; guessing one would mislabel half the list.
- * Limits: `s` is not the milepost; whether higher `s` means higher MP comes from the anchors
- * (see {@link presentAssets}). GPS jitter larger than the step can flip the sign, so
- * {@link directionTracker} raises the step to the fix accuracy.
+ * Limits: `s` is not the milepost; whether higher `s` means higher MP comes from the anchors.
+ * GPS jitter larger than the step can flip the sign, so {@link directionTracker} raises the step
+ * to the fix accuracy.
  */
 export function direction(
   prev: Result | null,
@@ -506,155 +529,7 @@ export function directionTracker(): { update(cur: Result): 'up' | 'down' | null 
 }
 
 // ---------------------------------------------------------------------------------------------
-// Live region
-
-/** The live region speaks at most once per this many milliseconds (spec §7). */
-export const ANNOUNCE_MIN_INTERVAL_MS = 10_000;
-
-/** The sentence the live region would speak for a model: status, then the milepost if any. */
-export function announcementOf(model: CardModel): string {
-  const mp = model.mpText ?? model.rangeText;
-  return mp === null ? model.headline : `${model.headline}. ${mp}`;
-}
-
-/**
- * The text to announce now, or null.
- *
- * Returns the model's sentence only when it differs from `lastText` (the status or milepost text
- * changed) and at least {@link ANNOUNCE_MIN_INTERVAL_MS} have passed since `lastAnnouncedMs`.
- * A change inside the window is not lost: the next call after the window still sees it as
- * different from `lastText`. Units: milliseconds (epoch or any steady clock, same for both).
- */
-export function announce(
-  model: CardModel,
-  lastAnnouncedMs: number | null,
-  nowMs: number,
-  lastText: string | null = null,
-): string | null {
-  const text = announcementOf(model);
-  if (text === lastText) {
-    return null;
-  }
-  if (lastAnnouncedMs !== null && nowMs - lastAnnouncedMs < ANNOUNCE_MIN_INTERVAL_MS) {
-    return null;
-  }
-  return text;
-}
-
-// ---------------------------------------------------------------------------------------------
-// Nearby assets
-
-/** How far along the chain, each way, the list looks: 2 mi. */
-export const ASSET_RANGE_M = milesToMetres(2);
-/** The most rows shown. */
-export const ASSET_MAX_ROWS = 20;
-
-export type AssetRow = {
-  readonly id: string;
-  readonly kindText: string;
-  readonly name: string;
-  /** Along-the-track distance, in the chosen unit, labelled. */
-  readonly distanceText: string;
-  readonly sideText: string;
-  /** The asset's own posted milepost, labelled "posted". Null when it has none. */
-  readonly postedText: string | null;
-  /** The milepost the pipeline calculated at the asset's position, labelled "calculated". */
-  readonly derivedText: string | null;
-  /** Set when neither is available. */
-  readonly noMileageText: string | null;
-};
-
-/** Sign of d(MP)/d(s) in the current interval: +1, -1, or 0 when unknown. */
-function mpSlopeSign(result: Result): 1 | -1 | 0 {
-  const mp = result.milepost;
-  if (mp?.kind !== 'calibrated') {
-    return 0;
-  }
-  const dMp = mp.upper.mp - mp.lower.mp; // miles
-  const dS = mp.upper.s - mp.lower.s; // metres
-  const slope = dMp * dS;
-  return slope > 0 ? 1 : slope < 0 ? -1 : 0;
-}
-
-/** Where an asset lies relative to the user, as words (D5). */
-function sideTextOf(deltaM: number, dir: 'up' | 'down' | null, slope: 1 | -1 | 0): string {
-  if (deltaM === 0) {
-    return t('asset.side.here');
-  }
-  if (dir !== null) {
-    // Travelling toward higher s: assets at higher s are ahead.
-    const ahead = deltaM > 0 === (dir === 'up');
-    return t(ahead ? 'asset.side.ahead' : 'asset.side.behind');
-  }
-  if (slope === 0) {
-    return t(deltaM > 0 ? 'asset.side.unknownForward' : 'asset.side.unknownBack');
-  }
-  const higherMp = deltaM > 0 === slope > 0;
-  return t(higherMp ? 'asset.side.higherMp' : 'asset.side.lowerMp');
-}
-
-/** The asset's posted milepost with its tier and subdivision caveats. */
-function postedTextOf(asset: NetworkAsset, subdivisionNid: string): string | null {
-  const posted = asset.posted;
-  if (posted === null) {
-    return null;
-  }
-  const notes: string[] = [];
-  if (posted.tier === 'unverified') {
-    notes.push(t('asset.note.unverified'));
-  }
-  if (posted.subdivisionNid !== subdivisionNid) {
-    notes.push(t('asset.note.otherSub'));
-  }
-  const value = fmt(posted.mp, DIGITS);
-  return notes.length === 0
-    ? t('asset.posted', { value })
-    : t('asset.postedNote', { value, note: notes.join(', ') });
-}
-
-/**
- * Nearby assets on the matched chain, nearest first.
- *
- * Only for `MATCHED` with a chain and position; otherwise empty. Distance is along the track in
- * the chosen unit (miles, or kilometres via `milesToKilometres`), from `assetsAlong`. Wording:
- * "ahead"/"behind" only when `dir` is known; otherwise "toward higher MP"/"toward lower MP",
- * decided from the anchors' MP slope (higher `s` is not always higher MP), and a neutral
- * "on one side"/"on the other side" when the milepost is uncalibrated. Posted and derived
- * mileage are labelled "posted" and "calculated" and never merged.
- */
-export function presentAssets(
-  result: Result,
-  net: NetworkView,
-  settings: Settings,
-  dir: 'up' | 'down' | null,
-): readonly AssetRow[] {
-  const pos = chainPosition(result);
-  const chosen = result.chosen;
-  if (pos === null || chosen === null || result.status !== 'MATCHED') {
-    return [];
-  }
-  const slope = mpSlopeSign(result);
-  return assetsAlong(net, pos.chain, pos.s, ASSET_RANGE_M)
-    .slice(0, ASSET_MAX_ROWS)
-    .map(({ asset, deltaM }) => {
-      const here = asset.positions.find((p) => p.chainId === pos.chain && p.sM - pos.s === deltaM);
-      const derived = here?.derivedMp ?? null;
-      const posted = postedTextOf(asset, chosen.subdivisionNid);
-      const derivedText =
-        derived === null ? null : t('asset.derived', { value: fmt(derived, DIGITS) });
-      const { value, unit } = milesIn(metresToMiles(Math.abs(deltaM)), settings.units);
-      return {
-        id: asset.id,
-        kindText: t(`asset.kind.${asset.kind}`),
-        name: asset.name ?? t(`asset.kind.${asset.kind}`),
-        distanceText: t('asset.distance', { value: fmt(value, DIGITS), unit }),
-        sideText: sideTextOf(deltaM, dir, slope),
-        postedText: posted,
-        derivedText,
-        noMileageText: posted === null && derivedText === null ? t('asset.noMileage') : null,
-      };
-    });
-}
+// Source records
 
 /** The source attributes of an asset, from memory. */
 export type AssetSource =

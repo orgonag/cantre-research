@@ -1,14 +1,12 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { Lock, NetworkView } from '@cantre/core';
 import { getLang, t } from '../i18n/index.js';
-import {
-  filterSubdivisions,
-  mainlineSubdivisions,
-  trackDistance,
-  type mainlines,
-} from '../logic/mainlines.js';
-import { companiesOf } from '../logic/companies.js';
+import { filterSubdivisions, mainlineSubdivisions, type mainlines } from '../logic/mainlines.js';
+import { companiesOf, operatorMarks } from '../logic/companies.js';
+import { lineName } from '../logic/tracks.js';
+import { fmt, trackDistance } from '../logic/units.js';
 import { CompanyLabel } from './CompanyLabel.js';
+import { ResultList, SpokenResult } from './Results.js';
 
 export function MainlineChooser(props: {
   net: NetworkView;
@@ -20,16 +18,10 @@ export function MainlineChooser(props: {
 }) {
   const [query, setQuery] = useState('');
   const [browse, setBrowse] = useState(false);
-  const [limit, setLimit] = useState(20);
   const lang = getLang();
   const catalogue = useMemo(() => mainlineSubdivisions(props.net), [props.net, lang]);
   const results = useMemo(() => filterSubdivisions(catalogue, query), [catalogue, query]);
   const searching = browse || !!query.trim();
-  const number = (value: number, digits: number) =>
-    new Intl.NumberFormat(getLang(), {
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    }).format(value);
   return (
     <section class="chooser mainline-chooser" aria-label={t('hud.route')}>
       <button type="button" aria-pressed={props.lock === null} onClick={props.onAuto}>
@@ -44,11 +36,10 @@ export function MainlineChooser(props: {
             type="search"
             autoComplete="off"
             spellcheck={false}
-            placeholder={t('mainline.placeholder')}
+            placeholder={t('search.placeholder')}
             value={query}
             onInput={(event) => {
               setQuery(event.currentTarget.value);
-              setLimit(20);
             }}
           />
           <button
@@ -56,18 +47,26 @@ export function MainlineChooser(props: {
             onClick={() => {
               setBrowse(!searching);
               setQuery('');
-              setLimit(20);
             }}
           >
             {t(searching ? 'mainline.nearby' : 'mainline.browse')}
           </button>
         </div>
       </div>
+      <SpokenResult
+        text={
+          !query.trim()
+            ? ''
+            : results.length
+              ? t('search.count', { count: results.length })
+              : t('mainline.noResults')
+        }
+      />
       {searching ? (
         <>
-          {!results.length && <p role="status">{t('mainline.noResults')}</p>}
-          <ul class="plain subdivision-results">
-            {results.slice(0, limit).map((option) => {
+          {!results.length && <p>{t('mainline.noResults')}</p>}
+          <ResultList key={query} class="plain subdivision-results" rows={results}>
+            {(option) => {
               const locked =
                 props.lock?.kind === 'subdivision' && props.lock.subdivisionNid === option.nid;
               return (
@@ -79,26 +78,16 @@ export function MainlineChooser(props: {
                       props.onChoose({ kind: 'subdivision', subdivisionNid: option.nid });
                     }}
                   >
-                    <strong>{option.label}</strong>
-                    {!option.hasMileage && <span class="muted">{t('hud.noTrackMp')}</span>}
+                    <strong>{option.label}</strong>{' '}
+                    {!option.hasMileage && <span class="muted">{t('hud.noTrackMp')}</span>}{' '}
                     <span>
                       {t(locked ? 'mainline.subdivisionLock' : 'mainline.lockSubdivision')}
                     </span>
                   </button>
                 </li>
               );
-            })}
-          </ul>
-          {results.length > limit && (
-            <button
-              type="button"
-              onClick={() => {
-                setLimit(limit + 20);
-              }}
-            >
-              {t('mainline.more')}
-            </button>
-          )}
+            }}
+          </ResultList>
         </>
       ) : (
         <>
@@ -111,7 +100,7 @@ export function MainlineChooser(props: {
               return (
                 <li key={option.key} class="chooser__item">
                   <div class="chooser__text">
-                    <strong>{c.subdivisionName}</strong>
+                    <strong>{lineName(c.subdivisionName)}</strong>
                     <div>
                       {companiesOf(c.operator.split('+')).map((company) => (
                         <CompanyLabel key={company.id} company={company} />
@@ -120,7 +109,7 @@ export function MainlineChooser(props: {
                     <p>{t('mainline.distance', trackDistance(c.residualM, props.units))}</p>
                     <p>
                       {option.milepost?.kind === 'calibrated'
-                        ? `MP ${number(option.milepost.mp, 3)} · ${t('hud.calculated')}`
+                        ? `${t('card.mp', { value: fmt(option.milepost.mp, 3) })} · ${t('hud.calculated')}`
                         : t('hud.noTrackMp')}
                       {option.tier === 'unverified' ? ` · ${t('mainline.unverified')}` : ''}
                     </p>
@@ -131,10 +120,6 @@ export function MainlineChooser(props: {
                     <button
                       type="button"
                       aria-pressed={option.selected && props.lock?.kind === 'chain'}
-                      aria-label={t('route.chooseAria', {
-                        subdivision: c.subdivisionName,
-                        operator: c.operator,
-                      })}
                       onClick={() => {
                         props.onChoose({ kind: 'chain', chainId: base });
                       }}
@@ -144,6 +129,11 @@ export function MainlineChooser(props: {
                           ? 'mainline.selected'
                           : 'hud.lockSection',
                       )}
+                      {/* Which one, for someone who hears only the buttons. */}
+                      <span class="visually-hidden">
+                        {' '}
+                        {lineName(c.subdivisionName)}, {operatorMarks([c.operator])}
+                      </span>
                     </button>
                   )}
                 </li>

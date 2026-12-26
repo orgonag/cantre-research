@@ -21,3 +21,28 @@ export function errorCode(error: unknown): string {
 export function isFatalUncaught(value: unknown): boolean {
   return value !== undefined && value !== null;
 }
+
+/** An uncaught `error` or `unhandledrejection` event, or an error that was caught (`reason`). */
+export type Thrown =
+  { readonly filename: string; readonly error: unknown } | { readonly reason: unknown };
+
+/**
+ * Whether the map library in `file` made this error. `own` is the app's code: what it throws when
+ * the library calls it is its own error.
+ *
+ * The first place in the stack is where the error was made. The file that the browser names comes
+ * second, because the library throws an error from a listener of the app again. An error from its
+ * worker has no stack: the library builds it again from the message, and it is not a real error
+ * object, which is how it is known. No stack alone says nothing, because the error of a failed
+ * request has none in Safari. Without any hint it counts as the app's own.
+ */
+export function thrownIn(file: string, own: string, event: Thrown): boolean {
+  const error = 'reason' in event ? event.reason : event.error;
+  if (error instanceof Error) {
+    if (Object.prototype.toString.call(error) === '[object Object]') return true;
+    const at = (error.stack ?? '').indexOf(file);
+    const ownAt = (error.stack ?? '').indexOf(own);
+    if (at !== -1 || ownAt !== -1) return at !== -1 && (ownAt === -1 || at < ownAt);
+  }
+  return 'filename' in event && event.filename.startsWith(file);
+}

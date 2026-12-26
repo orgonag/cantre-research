@@ -8,8 +8,16 @@ import {
 import type { AnchorTier, LatLon, LocatedMilepost, NetworkView } from '@cantre/core';
 import { getLang, t } from '../i18n/index.js';
 import type { Lang, MessageKey } from '../i18n/index.js';
-import { fmt } from './present.js';
-import { companiesOf, companyLabel, companyOf } from './companies.js';
+import {
+  companiesOf,
+  companyLabel,
+  companyOf,
+  operatorMarks,
+  UNKNOWN_COMPANY,
+} from './companies.js';
+import type { Settings } from './settings.js';
+import { lineName, noMilepostText } from './tracks.js';
+import { fmt, trackDistance } from './units.js';
 
 /**
  * A search, map tap or pasted coordinate never becomes a GPS fix and never reaches the live
@@ -25,6 +33,7 @@ import { companiesOf, companyLabel, companyOf } from './companies.js';
  */
 export type SubdivisionOption = {
   readonly nid: string;
+  /** As shown: "Unnamed line" where the source has no name. */
   readonly name: string;
   readonly label: string;
 };
@@ -56,7 +65,15 @@ function factsOf(net: NetworkView): Map<string, Facts> {
   const get = (nid: string, name: string): Facts => {
     let f = facts.get(nid);
     if (f === undefined) {
-      f = { name, operators: new Set(), mpMin: null, mpMax: null, latSum: 0, lonSum: 0, count: 0 };
+      f = {
+        name: lineName(name),
+        operators: new Set(),
+        mpMin: null,
+        mpMax: null,
+        latSum: 0,
+        lonSum: 0,
+        count: 0,
+      };
       facts.set(nid, f);
     }
     return f;
@@ -110,14 +127,10 @@ function labelsOf(facts: ReadonlyMap<string, Facts>): Map<string, string> {
   }
   const labels = new Map<string, string>();
   for (const [nid, f] of facts) {
-    // A chain and its sidings can use the short and full names of one operator.
-    const marks = new Map<string, string>();
-    for (const raw of f.operators) {
-      const id = companyOf(raw).id;
-      if (!marks.has(id)) marks.set(id, raw);
-    }
-    const ops = [...marks.values()].sort(byText).join(', ');
-    let label = ops === '' ? f.name : t('find.option', { name: f.name, operators: ops });
+    const known = [...f.operators].filter((raw) => companyOf(raw).id !== UNKNOWN_COMPANY);
+    let label = known.length
+      ? t('find.option', { name: f.name, operators: operatorMarks(known) })
+      : f.name;
     if ((nameCount.get(f.name) ?? 0) > 1) {
       const parts: string[] = [];
       if (f.mpMin !== null && f.mpMax !== null) {
@@ -126,8 +139,8 @@ function labelsOf(facts: ReadonlyMap<string, Facts>): Map<string, string> {
       if (f.count > 0) {
         parts.push(
           t('find.optionNear', {
-            lat: fmt(f.latSum / f.count, 1),
-            lon: fmt(f.lonSum / f.count, 1),
+            lat: (f.latSum / f.count).toFixed(1),
+            lon: (f.lonSum / f.count).toFixed(1),
           }),
         );
       }
@@ -174,6 +187,10 @@ export function subdivisionsOf(net: NetworkView): readonly SubdivisionOption[] {
   perLang.set(lang, options);
   return options;
 }
+
+/** A kept search result in the language of the moment: its label may hold words and a number. */
+export const optionNow = (net: NetworkView, option: SubdivisionOption): SubdivisionOption =>
+  subdivisionsOf(net).find(({ nid }) => nid === option.nid) ?? option;
 
 const mileageCache = new WeakMap<NetworkView, Set<string>>();
 /** Some mapped subdivisions have no calibrated intervals anywhere. */
@@ -277,8 +294,9 @@ export function formatSearchMp(mp: number): string {
   return mpFormats[getLang()].format(mp);
 }
 
-/** Digits after the point for latitude and longitude: 5 is about 1 m, far finer than the data. */
-const LATLON_DIGITS = 5;
+/** Digits after the point for the latitude and longitude of a pin: 5 is about 1 m, far finer than
+ * the data. */
+const PIN_DIGITS = 5;
 
 /**
  * The text form of a pin, so the result is usable without a map: subdivision, milepost,
@@ -288,8 +306,8 @@ export function pinText(pin: Pin, mp: number): string {
   return t('find.pin', {
     subdivision: pin.subdivisionLabel,
     mp: t('card.mp', { value: formatSearchMp(mp) }),
-    lat: fmt(pin.at.lat, LATLON_DIGITS),
-    lon: fmt(pin.at.lon, LATLON_DIGITS),
+    lat: pin.at.lat.toFixed(PIN_DIGITS),
+    lon: pin.at.lon.toFixed(PIN_DIGITS),
   });
 }
 
@@ -300,11 +318,11 @@ export type TapRow = {
   readonly trackClass: string;
   /** "MP 11.00" when the track is calibrated there; otherwise null. */
   readonly mpText: string | null;
-  /** Why there is no milepost (catalogued), set only when `mpText` is null. */
+  /** Why there is no milepost, set only when `mpText` is null. */
   readonly noMpText: string | null;
   /** Set when the milepost comes from unverified reference points. */
   readonly tierNote: string | null;
-  /** Distance from the tapped point to the track, metres, labelled. */
+  /** Distance from the tapped point to the track, labelled. */
   readonly offsetText: string;
 };
 
@@ -319,10 +337,16 @@ export type TapModel = {
 /**
  * The milepost under a tapped point, for desk use. Wraps `milepostAtPoint` (nominal accuracy 0,
  * so the search reach is the minimum radius). The result never feeds the matcher and never makes
- * a fix. Tracks with no milepost are listed with their reason rather than hidden. A point
- * outside Canada gives `outside` instead of throwing.
+ * a fix. Tracks with no milepost are listed with their reason rather than hidden. Tracks that read
+ * the same are listed once, at the distance of the nearest: in a yard there can be 50 of them.
+ * A point outside Canada gives `outside` instead of throwing.
  */
-export function presentTap(net: NetworkView, p: LatLon, company = ''): TapModel {
+export function presentTap(
+  net: NetworkView,
+  p: LatLon,
+  units: Settings['units'],
+  company = '',
+): TapModel {
   const label = t('map.tap.label');
   let hits: ReturnType<typeof milepostAtPoint>;
   try {
@@ -341,16 +365,23 @@ export function presentTap(net: NetworkView, p: LatLon, company = ''): TapModel 
     .map(({ candidate, milepost }): TapRow => {
       const mp = milepost.milepost;
       const calibrated = mp?.kind === 'calibrated';
-      const reason = milepost.reasons[0] ?? 'CHAIN_UNCALIBRATED';
       return {
-        subdivision: candidate.subdivisionName,
+        subdivision: lineName(candidate.subdivisionName),
         company: companiesOf(candidate.operator.split('+')).map(companyLabel).join(' / '),
         trackClass: candidate.trackClass,
         mpText: calibrated ? t('card.mp', { value: fmt(mp.mp, 2) }) : null,
-        noMpText: calibrated ? null : t(`reason.${reason}`),
+        noMpText: noMilepostText(net, candidate, milepost),
         tierNote: calibrated && milepost.tier === 'unverified' ? t('tier.unverified') : null,
-        offsetText: t('map.tap.offset', { value: fmt(candidate.residualM, 0) }),
+        offsetText: t('map.tap.offset', trackDistance(candidate.residualM, units)),
       };
     });
-  return { label, rows, outside: false };
+  // The hits come nearest first, so the row kept for each reading has the shortest distance.
+  const seen = new Set<string>();
+  const distinct = rows.filter((row) => {
+    const reading = JSON.stringify({ ...row, offsetText: '' });
+    const first = !seen.has(reading);
+    seen.add(reading);
+    return first;
+  });
+  return { label, rows: distinct, outside: false };
 }

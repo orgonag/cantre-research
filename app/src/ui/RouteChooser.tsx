@@ -39,7 +39,8 @@ export function RouteChooser(props: {
         {choices.map((c) => (
           <li key={c.key} class="chooser__item">
             <span class="chooser__text">
-              <strong>{c.subdivision}</strong> · {c.operator} · {c.trackClass} · {c.residualText}
+              <strong>{c.subdivision}</strong> · {c.operator} ·{' '}
+              <span lang="en">{c.trackClass}</span> · {c.residualText}
             </span>
             {c.lock === null ? (
               <span class="muted">{t('route.notLockable')}</span>

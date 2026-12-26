@@ -13,6 +13,7 @@ export function Sheet(props: {
   modal?: boolean;
 }) {
   const dialog = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const close = useRef(props.onClose);
   close.current = props.onClose;
   // Set focus and install Escape before the panel can be painted/interacted with.
@@ -23,18 +24,35 @@ export function Sheet(props: {
     if (el instanceof HTMLDialogElement) el.showModal();
     else el?.querySelector<HTMLButtonElement>('button')?.focus();
     const escape = (event: KeyboardEvent) => {
-      if (props.modal === false && event.key === 'Escape') {
-        event.preventDefault();
-        close.current();
-      }
+      if (event.key !== 'Escape') return;
+      // The browser closes a modal sheet itself, except in Safari from a search field: there
+      // Escape empties the field, and does nothing more when it is empty.
+      const field = event.target;
+      const search = field instanceof HTMLInputElement && field.type === 'search';
+      if (props.modal !== false && !(search && field.value === '')) return;
+      event.preventDefault();
+      close.current();
     };
     document.addEventListener('keydown', escape);
     return () => {
       document.removeEventListener('keydown', escape);
       if (el instanceof HTMLDialogElement) el.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+      // A choice made in the sheet can remove the warning that opened it.
+      else
+        (
+          document.querySelector<HTMLElement>('.hud-route:not(:disabled)') ??
+          document.querySelector<HTMLElement>('.menu-button')
+        )?.focus();
     };
   }, [props.modal]);
+  // The menu becomes another screen in the same sheet: go to its heading, unless the screen has
+  // put the focus somewhere itself. A tap in Safari leaves the focus on the sheet as a whole.
+  useLayoutEffect(() => {
+    const focus = document.activeElement;
+    if (focus === dialog.current || dialog.current?.contains(focus) === false)
+      heading.current?.focus();
+  }, [props.title]);
   const Panel = props.modal === false ? 'section' : 'dialog';
   return (
     <Panel
@@ -51,7 +69,9 @@ export function Sheet(props: {
       }}
     >
       <div class="sheet-header">
-        <h2 id="sheet-title">{props.title}</h2>
+        <h2 id="sheet-title" tabIndex={-1} ref={heading}>
+          {props.title}
+        </h2>
         <button type="button" onClick={props.onClose} aria-label={t('hud.close')}>
           ×
         </button>

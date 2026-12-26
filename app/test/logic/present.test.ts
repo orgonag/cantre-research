@@ -3,15 +3,7 @@ import { milesToKilometres } from '@cantre/core';
 import type { Anchor, Candidate, NetworkAsset, NetworkView, Result } from '@cantre/core';
 import { setLang, t } from '../../src/i18n/index.js';
 import { chain } from './netfixture.js';
-import {
-  ANNOUNCE_MIN_INTERVAL_MS,
-  announce,
-  assetSource,
-  directionTracker,
-  direction,
-  present,
-  presentAssets,
-} from '../../src/logic/present.js';
+import { assetSource, directionTracker, direction, present } from '../../src/logic/present.js';
 import type { PresentMeta } from '../../src/logic/present.js';
 import type { Settings } from '../../src/logic/settings.js';
 
@@ -107,10 +99,10 @@ describe('present: MATCHED', () => {
     expect(m.subdivision).toBe('Kingston Sub');
     expect(m.operator).toBe('CN');
     expect(m.trackClass).toBe('Main');
-    expect(m.residualText).toBe('off-track 3.1 m');
-    expect(m.accuracyText).toBe('GPS accuracy ± 6 m');
+    expect(m.residualText).toBe('off-track 10 ft');
+    expect(m.accuracyText).toBe('GPS accuracy ± 20 ft');
     expect(m.fixAgeText).toBe('fix 2 s ago');
-    expect(m.anchorsText).toBe('anchors MP 112.12 to 112.52, posted');
+    expect(m.anchorsText).toBe('between the reference points at MP 112.12 and 112.52, posted');
     expect(m.tierBadge).toBe('posted');
     expect(m.historical).toBe(false);
     expect(JSON.stringify(m)).not.toMatch(/confiden|probab/i);
@@ -139,7 +131,7 @@ describe('present: MATCHED', () => {
 
   it('shows no MP when the milepost is uncalibrated, and the reason instead', () => {
     const r = matched(1, {
-      milepost: { kind: 'uncalibrated', reason: 'BEFORE_FIRST_ANCHOR' },
+      milepost: null,
       mpBandMi: null,
       tier: null,
       anchorIds: [],
@@ -158,6 +150,7 @@ describe('present: MATCHED', () => {
     expect(m.tierBadge).toBe('unverified');
     expect(m.tierText).toBe(t('tier.unverified'));
     expect(m.tierText).toMatch(/unverified/i);
+    expect(m.anchorsText).toMatch(/^between the reference points at MP .*, unverified$/);
   });
 
   it('converts the band to kilometres with milesToKilometres, labels it, and keeps the MP in miles', () => {
@@ -168,6 +161,34 @@ describe('present: MATCHED', () => {
     expect(m.mpText).toBe('MP 112.43');
     expect(m.mpNote).toBe(t('card.mpMiles'));
     expect(present(matched(112.43), net(), MI, META).mpNote).toBeNull();
+  });
+
+  it('gives distances in the chosen units, as the counter does', () => {
+    const m = present(matched(112.43), net(), KM, META);
+    expect(m.residualText).toBe('off-track 3 m');
+    expect(m.accuracyText).toBe('GPS accuracy ± 6 m');
+    // A phone that only knows its area: metres, not "0.4 km", as the counter says it.
+    const rough = matched(1, { accuracyM: 400 });
+    expect(present(rough, net(), KM, META).accuracyText).toBe('GPS accuracy ± 400 m');
+    expect(present(rough, net(), MI, META).accuracyText).toBe('GPS accuracy ± 1312 ft');
+  });
+
+  it('says that a place is past the last reference point, which the matcher gives no reason for', () => {
+    for (const reason of ['BEFORE_FIRST_ANCHOR', 'AFTER_LAST_ANCHOR'] as const) {
+      const r = matched(1, {
+        milepost: { kind: 'uncalibrated', reason },
+        mpBandMi: null,
+        tier: null,
+        anchorIds: [],
+        reasons: ['HEADING_USED'],
+      });
+      const m = present(r, net(), MI, META);
+      expect(m.mpText).toBeNull();
+      expect(m.reasons).toEqual([
+        t('reason.HEADING_USED'),
+        'Past the last reference point on this line, so it has no milepost here.',
+      ]);
+    }
   });
 
   it('says "less than" instead of a zero band', () => {
@@ -194,7 +215,9 @@ describe('present: MATCHED', () => {
   });
 
   it('shows the dataset vintage, falling back to the dataset version', () => {
-    expect(present(matched(5), net(), MI, META).vintageText).toBe('Data: 2026-10-25');
+    expect(present(matched(5), net(), MI, META).vintageText).toBe(
+      'Government data retrieved October 25, 2026',
+    );
     expect(present(matched(5), net(), MI).vintageText).toBe('Data: v1');
     const r = { ...matched(5), datasetVersion: '' };
     expect(present(r, { ...net(), datasetVersion: '' }, MI).vintageText).toBe(t('data.unknown'));
@@ -223,6 +246,41 @@ describe('present: unchained and keyless tracks', () => {
     expect(present(r2, net(), MI).alsoFitText).toBeNull();
     const withOther = matched(1, { candidates: [own, cand()], s: null }, own);
     expect(present(withOther, net(), MI).alsoFitText).toBe(t('card.alsoFit', { count: 1 }));
+  });
+
+  it('names a discontinued track without a name as what it is', () => {
+    const own = seg({ subdivisionName: 'None' });
+    const network: NetworkView = {
+      ...net(),
+      segments: [
+        {
+          key: 'seg-1',
+          chainId: null,
+          trackClass: 'Main',
+          status: 'Discontinued',
+          subdivisionNid: 'None',
+          subdivisionName: 'None',
+          operator: 'CN',
+          geoAccuracyM: null,
+          pts: [],
+        },
+      ],
+    };
+    const none = { milepost: null, tier: null, s: null, reasons: ['UNCHAINED_TRACK'] } as const;
+    const m = present(matched(1, { candidates: [own], ...none }, own), network, MI);
+    expect(m.subdivision).toBe('Unnamed line');
+    expect(m.reasons).toEqual(['Discontinued in the source data, so it has no milepost.']);
+    const two = { ...blank, status: 'AMBIGUOUS_ROUTE', candidates: [own, cand()] } as const;
+    expect(present(two, network, MI).choices.map((c) => c.subdivision)).toEqual([
+      'Unnamed line',
+      'Kingston Sub',
+    ]);
+    const locked = matched(1, {
+      candidates: [own],
+      lock: { kind: 'subdivision', subdivisionNid: 'sub-1' },
+      ...none,
+    });
+    expect(present(locked, network, MI).lockText).toBe('Locked: Unnamed line');
   });
 
   it('keeps different keyless tracks as separate choices', () => {
@@ -272,8 +330,23 @@ describe('present: MATCHED_SUBDIVISION', () => {
     expect(m.bandText).toBe('± 0.05 mi from GPS accuracy only');
     expect(m.subdivision).toBe('Kingston Sub');
     expect(m.tierBadge).toBe('tc');
-    expect(m.anchorsText).toBe('3 anchors, lowest tier Transport Canada');
+    expect(m.anchorsText).toBe('3 reference points, lowest tier: Transport Canada');
     expect(m.residualText).toBeNull();
+  });
+
+  it('gives one milepost for all tracks that read the same, not a range from it to itself', () => {
+    const same = { lowerMp: 112.4, upperMp: 112.404 };
+    expect(present(sub({ mpRange: same }), net(), MI, META).rangeText).toBe(
+      'MP 112.40 on each possible track',
+    );
+    const stale = present(
+      { ...blank, status: 'STALE', historical: sub({ mpRange: same }) },
+      net(),
+      MI,
+    );
+    expect(stale.mpText).toBe(
+      'Last known: Kingston Sub MP 112.40 on each possible track (historical)',
+    );
   });
 
   it('says there is no single MP when the tracks give no range', () => {
@@ -408,6 +481,26 @@ describe('present: AMBIGUOUS_ROUTE and LOCK_CONFLICT', () => {
     }),
   ];
 
+  it('names the railway by its short mark when the data holds the full name', () => {
+    const full = two.map((c) => ({
+      ...c,
+      operator: c.operator === 'CN' ? 'Canadian National' : 'Canadian Pacific',
+    }));
+    const r: Result = { ...blank, status: 'AMBIGUOUS_ROUTE', candidates: full };
+    expect(present(r, net(), MI, META).choices.map((c) => c.operator)).toEqual(['CN', 'CPR']);
+    const m = matched(5, { chosen: cand({ operator: 'Canadian National' }) });
+    expect(present(m, net(), MI, META).operator).toBe('CN');
+  });
+
+  it('knows when a line has several operators on record, not which one runs here', () => {
+    const card = (operator: string) =>
+      present(matched(5, { chosen: cand({ operator }) }), net(), MI, META);
+    expect(card('CN+LMR')).toMatchObject({ operator: 'CN, LMR', severalOperators: true });
+    expect(card('CN')).toMatchObject({ operator: 'CN', severalOperators: false });
+    // Two spellings of one railway.
+    expect(card('CN+Canadian National')).toMatchObject({ operator: 'CN', severalOperators: false });
+  });
+
   it('offers choices with operator, subdivision and residual, and no MP', () => {
     const r: Result = {
       ...blank,
@@ -426,7 +519,7 @@ describe('present: AMBIGUOUS_ROUTE and LOCK_CONFLICT', () => {
     expect(m.choices[0]).toMatchObject({
       operator: 'CN',
       subdivision: 'Kingston Sub',
-      residualText: 'off-track 4.2 m',
+      residualText: 'off-track 14 ft',
       lock: { kind: 'chain', chainId: 'C1' },
     });
     // The route is locked by its base chain id, so a later piece of the same route is the same choice.
@@ -446,7 +539,7 @@ describe('present: AMBIGUOUS_ROUTE and LOCK_CONFLICT', () => {
     };
     const m = present(r, net(), MI);
     expect(m.choices).toHaveLength(2);
-    expect(m.choices.find((c) => c.lock !== null)?.residualText).toBe('off-track 2.0 m');
+    expect(m.choices.find((c) => c.lock !== null)?.residualText).toBe('off-track 7 ft');
     expect(m.choices.find((c) => c.lock === null)).toBeDefined();
   });
 
@@ -507,7 +600,7 @@ describe('present: AMBIGUOUS_ROUTE and LOCK_CONFLICT', () => {
 });
 
 describe('present: STALE (ruling P9)', () => {
-  it('is historical, shows the last MP only as "Last known ... (historical)", and no current MP', () => {
+  it('is historical, shows the last MP and its line only as "Last known", and no current MP', () => {
     const past = matched(112.43, { fixAgeMs: 20_000 });
     const stale: Result = {
       ...blank,
@@ -519,13 +612,26 @@ describe('present: STALE (ruling P9)', () => {
     };
     const m = present(stale, net(), MI, META);
     expect(m.historical).toBe(true);
-    expect(m.mpText).toBe('Last known MP 112.43 (historical)');
+    expect(m.mpText).toBe('Last known: Kingston Sub MP 112.43 (historical)');
     expect(m.bandText).toBeNull();
     expect(m.rangeText).toBeNull();
     expect(m.residualText).toBeNull();
     expect(m.headline).toBe(t('status.STALE'));
     expect(m.reasons).toEqual([t('reason.FIX_STALE')]);
     expect(m.fixAgeText).toBe('fix 20 s ago');
+  });
+
+  it('keeps the unverified warning with the last known MP', () => {
+    const stale: Result = {
+      ...blank,
+      status: 'STALE',
+      reasons: ['FIX_STALE'],
+      fixAgeMs: 20_000,
+      historical: matched(112.43, { tier: 'unverified' }),
+    };
+    const m = present(stale, net(), MI, META);
+    expect(m.tierBadge).toBe('unverified');
+    expect(m.tierText).toBe(t('tier.unverified'));
   });
 
   it('shows no last-known MP when the history had none', () => {
@@ -553,7 +659,7 @@ describe('present: STALE (ruling P9)', () => {
         mpRange: { lowerMp: 1, upperMp: 1.02 },
       },
     };
-    expect(present(stale, net(), MI).mpText).toBe('Last known MP 1.00 to 1.02 (historical)');
+    expect(present(stale, net(), MI).mpText).toBe('Last known: MP 1.00 to 1.02 (historical)');
   });
 
   it('says so when the fix came from the future', () => {
@@ -678,179 +784,6 @@ describe('directionTracker', () => {
     expect(tr.update(at(1200))).toBeNull();
     expect(tr.update(at(1300))).toBe('up');
     expect(tr.update(at(1400, {}, { chainBaseId: 'X', chainId: 'X' }))).toBeNull();
-  });
-});
-
-describe('announce (live region)', () => {
-  const model = (status: Result['status'], mp: number | null) =>
-    present(mp === null ? { ...blank, status } : matched(mp), net(), MI, META);
-
-  it('announces the first model at once', () => {
-    const text = announce(model('MATCHED', 112.43), null, 1000, null);
-    expect(text).toContain(t('status.MATCHED'));
-    expect(text).toContain('MP 112.43');
-  });
-
-  it('does not announce again inside 10 s even if the MP changed', () => {
-    const m = model('MATCHED', 112.44);
-    const last = announce(model('MATCHED', 112.43), null, 0, null);
-    expect(announce(m, 0, ANNOUNCE_MIN_INTERVAL_MS - 1, last)).toBeNull();
-  });
-
-  it('announces a change after 10 s, and not an unchanged text', () => {
-    const first = announce(model('MATCHED', 112.43), null, 0, null);
-    expect(announce(model('MATCHED', 112.43), 0, 60_000, first)).toBeNull();
-    const next = announce(model('MATCHED', 112.44), 0, ANNOUNCE_MIN_INTERVAL_MS, first);
-    expect(next).toContain('MP 112.44');
-  });
-
-  it('announces a status change after 10 s', () => {
-    const first = announce(model('MATCHED', 112.43), null, 0, null);
-    const next = announce(model('OFF_NETWORK', null), 0, 10_000, first);
-    expect(next).toContain(t('status.OFF_NETWORK'));
-  });
-
-  it('announces a historical last-known value labelled as historical', () => {
-    const stale: Result = {
-      ...blank,
-      status: 'STALE',
-      reasons: ['FIX_STALE'],
-      fixAgeMs: 20_000,
-      historical: matched(112.43),
-    };
-    const text = announce(present(stale, net(), MI, META), 0, 20_000, null);
-    expect(text).toContain('Last known MP 112.43 (historical)');
-  });
-});
-
-describe('presentAssets', () => {
-  const asset = (
-    id: string,
-    sM: number,
-    over: Partial<NetworkAsset> = {},
-    derivedMp: number | null = null,
-  ): NetworkAsset => ({
-    id,
-    kind: 'crossing',
-    name: `Crossing ${id}`,
-    posted: null,
-    positions: [{ chainId: 'C1', sM, residualM: 1, derivedMp }],
-    at: { lat: 52, lon: -106 },
-    ...over,
-  });
-  const here = matched(112.43, {}, cand({ s: 5000 }));
-
-  it('lists nearby assets nearest first with neutral wording until a direction is known', () => {
-    const n = net([asset('b', 5800), asset('a', 4500), asset('far', 40_000)]);
-    const rows = presentAssets(here, n, MI, null);
-    expect(rows.map((r) => r.id)).toEqual(['a', 'b']);
-    expect(rows[0]?.sideText).toBe('toward lower MP');
-    expect(rows[1]?.sideText).toBe('toward higher MP');
-    expect(rows[0]?.distanceText).toBe('0.31 mi');
-    expect(rows[0]?.name).toBe('Crossing a');
-  });
-
-  it('flips the wording when anchors show MP falls as s grows', () => {
-    const down: Result = {
-      ...here,
-      milepost: {
-        kind: 'calibrated',
-        mp: 50,
-        lower: anchor('a1', 4000, 50.5),
-        upper: anchor('a2', 6000, 49.5),
-        intervalLengthM: 2000,
-      },
-    };
-    const rows = presentAssets(down, net([asset('a', 4500), asset('b', 5800)]), MI, null);
-    expect(rows[0]?.sideText).toBe('toward higher MP');
-    expect(rows[1]?.sideText).toBe('toward lower MP');
-  });
-
-  it('does not claim an MP direction when the milepost is not calibrated', () => {
-    const unc: Result = {
-      ...here,
-      milepost: { kind: 'uncalibrated', reason: 'AFTER_LAST_ANCHOR' },
-    };
-    const rows = presentAssets(unc, net([asset('a', 4500)]), MI, null);
-    expect(rows[0]?.sideText).toBe(t('asset.side.unknownBack'));
-    expect(rows[0]?.sideText).not.toMatch(/MP/);
-    const fwd = presentAssets(unc, net([asset('b', 5500)]), MI, null);
-    expect(fwd[0]?.sideText).toBe(t('asset.side.unknownForward'));
-  });
-
-  it('uses ahead and behind once the direction is known', () => {
-    const n = net([asset('a', 4500), asset('b', 5800)]);
-    const up = presentAssets(here, n, MI, 'up');
-    expect(up.find((r) => r.id === 'b')?.sideText).toBe('ahead');
-    expect(up.find((r) => r.id === 'a')?.sideText).toBe('behind');
-    const down = presentAssets(here, n, MI, 'down');
-    expect(down.find((r) => r.id === 'b')?.sideText).toBe('behind');
-    expect(down.find((r) => r.id === 'a')?.sideText).toBe('ahead');
-  });
-
-  it('labels posted and derived mileage differently and flags an unverified or other-subdivision post', () => {
-    const n = net([
-      asset('p', 5100, { posted: { mp: 112.74, subdivisionNid: 'sub-1', tier: 'posted' } }, 112.7),
-      asset('d', 5200, {}, 112.9),
-      asset('u', 5300, { posted: { mp: 3, subdivisionNid: 'sub-1', tier: 'unverified' } }),
-      asset('o', 5400, { posted: { mp: 8, subdivisionNid: 'other', tier: 'tc' } }),
-      asset('none', 5500),
-    ]);
-    const rows = presentAssets(here, n, MI, null);
-    const by = (id: string) => rows.find((r) => r.id === id);
-    expect(by('p')?.postedText).toBe('posted MP 112.74');
-    expect(by('p')?.derivedText).toBe('calculated MP 112.70');
-    expect(by('d')?.postedText).toBeNull();
-    expect(by('d')?.derivedText).toBe('calculated MP 112.90');
-    expect(by('u')?.postedText).toBe('posted MP 3.00 (unverified)');
-    expect(by('o')?.postedText).toBe('posted MP 8.00 (other subdivision)');
-    expect(by('none')?.postedText).toBeNull();
-    expect(by('none')?.derivedText).toBeNull();
-    expect(by('none')?.noMileageText).toBe(t('asset.noMileage'));
-  });
-
-  it('shows a posted MP of 0 as "posted MP 0.00"', () => {
-    const n = net([
-      asset('z', 5100, { posted: { mp: 0, subdivisionNid: 'sub-1', tier: 'posted' } }),
-    ]);
-    expect(presentAssets(here, n, MI, null)[0]?.postedText).toBe('posted MP 0.00');
-  });
-
-  it('uses kilometres, labelled, via milesToKilometres', () => {
-    const rows = presentAssets(here, net([asset('a', 4500)]), KM, null);
-    const km = milesToKilometres(500 / 1609.344).toFixed(2);
-    expect(rows[0]?.distanceText).toBe(`${km} km`);
-  });
-
-  it('falls back to a kind label when the asset has no name', () => {
-    const rows = presentAssets(
-      here,
-      net([asset('a', 4500, { name: null, kind: 'bridge' })]),
-      MI,
-      null,
-    );
-    expect(rows[0]?.name).toBe(t('asset.kind.bridge'));
-    expect(rows[0]?.kindText).toBe(t('asset.kind.bridge'));
-  });
-
-  it('lists nothing unless the match is a MATCHED track with a position', () => {
-    const n = net([asset('a', 4500)]);
-    expect(presentAssets({ ...here, status: 'AMBIGUOUS_ROUTE' }, n, MI, null)).toEqual([]);
-    expect(presentAssets({ ...here, s: null }, n, MI, null)).toEqual([]);
-    expect(presentAssets({ ...here, chosen: null }, n, MI, null)).toEqual([]);
-    const seg = matched(
-      1,
-      {},
-      cand({ chainId: null, chainBaseId: null, segmentKey: 'x', s: null }),
-    );
-    expect(presentAssets(seg, n, MI, null)).toEqual([]);
-  });
-
-  it('caps the list', () => {
-    const many = Array.from({ length: 40 }, (_, i) =>
-      asset(`a${String(i).padStart(2, '0')}`, 5000 + i),
-    );
-    expect(presentAssets(here, net(many), MI, null).length).toBeLessThanOrEqual(20);
   });
 });
 

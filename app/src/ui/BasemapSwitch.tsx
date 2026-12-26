@@ -1,18 +1,21 @@
 import { useState } from 'preact/hooks';
 import { t } from '../i18n/index.js';
+import { Confirm } from './Confirm.js';
 
 /**
- * The basemap on/off control (decision D2), shared by the map panel and Settings.
- * Turning it ON first shows the notice: map tiles are fetched from OpenFreeMap for the area
- * shown, which tells that host the area being viewed. The user must accept before anything is
- * requested. Turning it off needs no notice. The state itself lives in the app's settings.
+ * Roads and places on or off (decision D2), in Layers and in Settings. They are on for a new
+ * visitor, and the text says what that shows to OpenFreeMap. Turning them on AGAIN first shows a
+ * notice with the same facts, and nothing is requested until the user accepts it. Turning them off
+ * needs no notice. The state itself lives in the app's settings.
  */
 export function BasemapSwitch(props: {
   readonly basemap: boolean;
   readonly onChange: (on: boolean) => void;
+  /** Opens with the notice, for a button elsewhere that promises to show them. */
+  readonly ask?: boolean;
 }) {
-  const { basemap, onChange } = props;
-  const [asking, setAsking] = useState(false);
+  const { basemap, onChange, ask = false } = props;
+  const [asking, setAsking] = useState(ask);
 
   return (
     <div class="basemap">
@@ -27,26 +30,19 @@ export function BasemapSwitch(props: {
           {t('map.basemap.disable')}
         </button>
       ) : asking ? (
-        <div class="notice" role="alertdialog" aria-labelledby="basemap-notice">
-          <p id="basemap-notice">{t('map.basemap.notice')}</p>
-          <button
-            type="button"
-            onClick={() => {
-              setAsking(false);
-              onChange(true);
-            }}
-          >
-            {t('map.basemap.accept')}
-          </button>{' '}
-          <button
-            type="button"
-            onClick={() => {
-              setAsking(false);
-            }}
-          >
-            {t('map.basemap.cancel')}
-          </button>
-        </div>
+        <Confirm
+          id="basemap-notice"
+          question={t('map.basemap.notice')}
+          yes={t('map.basemap.enable')}
+          no={t('map.basemap.cancel')}
+          onYes={() => {
+            setAsking(false);
+            onChange(true);
+          }}
+          onNo={() => {
+            setAsking(false);
+          }}
+        />
       ) : (
         <button
           type="button"

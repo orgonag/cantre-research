@@ -17,9 +17,11 @@ import fr from './fr.json';
 export const DATA_CLIENT_CODES = [
   'MANIFEST_INVALID',
   'FETCH_FAILED',
+  'STORAGE_FAILED',
   'HASH_MISMATCH',
   'NOT_INSTALLED',
   'UNSUPPORTED_FORMAT',
+  'UNSUPPORTED_BROWSER',
 ] as const satisfies readonly DataClientCode[];
 
 // Compile-time exhaustiveness: if `DataClientCode` gains a code that the list above lacks, this

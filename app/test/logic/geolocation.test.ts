@@ -268,7 +268,8 @@ describe('watchFixes', () => {
       () => NOW,
       () => undefined,
     );
-    expect(options[0]).toMatchObject({ enableHighAccuracy: true, maximumAge: 0 });
+    // After 10 s without a position the browser reports TIMEOUT.
+    expect(options[0]).toEqual({ enableHighAccuracy: true, maximumAge: 0, timeout: 10_000 });
     stop();
     stop();
     expect(cleared).toEqual([7]);
