@@ -3,7 +3,10 @@
 import hashlib
 import io
 import json
+import shutil
+import struct
 import threading
+import tracemalloc
 import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
@@ -17,6 +20,9 @@ import pytest
 
 from cantre_pipeline import cli
 from cantre_pipeline.acquire import (
+    MAX_DOWNLOAD_BYTES,
+    MAX_MEMBERS,
+    MAX_UNPACKED_BYTES,
     Member,
     SourceRecord,
     acquire,
@@ -25,6 +31,7 @@ from cantre_pipeline.acquire import (
 )
 from cantre_pipeline.errors import PipelineError
 from cantre_pipeline.provinces import PROVINCES, TC_GCI, source_spec
+from cantre_pipeline.reader import TC_REQUIRED_COLUMNS
 
 PRJ = 'GEOGCS["GCS_North_American_1983_CSRS",DATUM["D_North_American_1983_CSRS"]]'
 XML_NAME = "RFN_SK_2.0_20161006-135018.xml"
@@ -34,13 +41,14 @@ MEMBERS = {
     "NRWN_SK_2_0_TRACK.prj": PRJ.encode(),
     XML_NAME: b"<xml/>",
 }
+SOURCES = Path(__file__).resolve().parents[1] / "sources"
 LAST_MODIFIED = "Thu, 25 Jul 2019 00:03:12 GMT"
 CATALOGUE = "https://open.canada.ca/data/en/dataset/ac26807e-a1e8-49fa-87bf-451175a859b8"
 
 
-def make_zip(members: dict[str, bytes]) -> bytes:
+def make_zip(members: dict[str, bytes], method: int = zipfile.ZIP_STORED) -> bytes:
     buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
+    with zipfile.ZipFile(buf, "w", method) as zf:
         for name, data in members.items():
             zf.writestr(name, data)
     return buf.getvalue()
@@ -118,7 +126,9 @@ def served_zip() -> Iterator[Served]:
 
 @pytest.fixture
 def served_csv() -> Iterator[Served]:
-    yield from serve("\ufeffTC Number,Mile\n1,2.5\n".encode(), {})
+    header = ",".join(TC_REQUIRED_COLUMNS)
+    row = ",".join("2.5" if c == "Mile" else "1" for c in TC_REQUIRED_COLUMNS)
+    yield from serve(f"\ufeff{header}\n{row}\n".encode(), {})
 
 
 def canonical(data: Any) -> str:
@@ -191,10 +201,55 @@ def test_cached_bytes_are_reverified_without_network(tmp_path: Path, served_zip:
     assert e.value.code == "HASH_MISMATCH"
 
 
+def test_an_intact_extracted_folder_is_left_alone(tmp_path: Path, served_zip: Served) -> None:
+    # Two builds, or a build and the real-data tests, may share one cache. Replacing the folder
+    # would delete the files the other one is reading.
+    write_source(tmp_path / "s", served_zip.record_with())
+
+    def folder() -> Path:
+        return acquire(
+            "sk", cache_dir=tmp_path / "c", sources_dir=tmp_path / "s", opener=served_zip.opener
+        )[1]
+
+    track = folder() / "NRWN_SK_2_0_TRACK.shp"
+    before = track.stat().st_ino
+    assert folder() == track.parent and track.stat().st_ino == before
+    track.write_bytes(b"damaged")
+    folder()
+    assert track.read_bytes() == b"shp-bytes"  # a folder that differs is replaced
+
+
 def test_unknown_province_raises() -> None:
     with pytest.raises(PipelineError) as e:
         source_spec("zz")
     assert e.value.code == "UNKNOWN_PROVINCE"
+
+
+@pytest.mark.parametrize("code", ["nu", "pe"])
+def test_a_territory_without_a_package_says_so(code: str) -> None:
+    with pytest.raises(PipelineError) as e:
+        source_spec(code)
+    assert e.value.code == "UNKNOWN_PROVINCE" and "publishes no" in str(e.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<html><body>Request Rejected. Your support ID is 0.</body></html>",
+        ("\ufeff" + ",".join(TC_REQUIRED_COLUMNS) + "\n").encode(),
+        b"",
+    ],
+    ids=["web page", "columns but no crossing", "empty"],
+)
+def test_record_mode_refuses_a_reply_that_is_not_the_inventory(tmp_path: Path, body: bytes) -> None:
+    """The server has answered "200 OK" with a block page. Its hash must never be recorded."""
+    write_source(tmp_path / "s", replace(load_source(SOURCES, "tc-gci"), sha256="1" * 64))
+    before = (tmp_path / "s" / "tc-gci.json").read_bytes()
+    for served in serve(body, {}):
+        with pytest.raises(PipelineError) as e:
+            record(tmp_path, served, "tc-gci")
+        assert e.value.code == "SCHEMA_DRIFT"
+    assert (tmp_path / "s" / "tc-gci.json").read_bytes() == before
 
 
 def test_registry_values() -> None:
@@ -320,12 +375,11 @@ def test_load_source_missing_or_malformed(tmp_path: Path) -> None:
 
 
 def test_committed_source_files_are_well_formed() -> None:
-    sources = Path(__file__).resolve().parents[1] / "sources"
     for sid in ("sk", "tc-gci"):
-        rec = load_source(sources, sid)
+        rec = load_source(SOURCES, sid)
         assert len(rec.sha256) == 64 and rec.retrievedUtc.endswith("Z")
         assert rec.licenceName == "Open Government Licence - Canada"
-        text = (sources / f"{sid}.json").read_text(encoding="utf-8")
+        text = (SOURCES / f"{sid}.json").read_text(encoding="utf-8")
         assert text.endswith("\n") and "\r" not in text
 
 
@@ -339,9 +393,13 @@ def test_cli_acquire(
     monkeypatch.setattr(cli, "SOURCES_DIR", tmp_path / "s")
     monkeypatch.setattr(cli, "acquire", partial(acquire, opener=served_zip.opener))
     assert cli.main(["acquire", "--province", "sk", "--record"]) == 0
-    assert served_zip.sha256 in capsys.readouterr().out
+    first = capsys.readouterr().out
+    assert served_zip.sha256 in first and "was" not in first
+    write_source(tmp_path / "s", served_zip.record_with(sha256="1" * 64, contentLength=7))
+    assert cli.main(["acquire", "--province", "sk", "--record"]) == 0
+    assert f"was sha256={'1' * 64} bytes=7" in capsys.readouterr().out  # for the reviewer
     assert (tmp_path / "raw" / served_zip.sha256).is_dir()
-    assert cli.main(["acquire", "--source", "sk"]) == 0
+    assert cli.main(["acquire", "--source", "SK"]) == 0  # as "build --province" accepts it
     assert cli.main(["acquire", "--source", "zz"]) == 2
     assert "UNKNOWN_PROVINCE" in capsys.readouterr().err
 
@@ -373,6 +431,7 @@ def record(tmp_path: Path, served: Served, source: str = "sk") -> tuple[SourceRe
         sources_dir=tmp_path / "s",
         record=True,
         opener=served.opener,
+        sleep=lambda _s: None,
     )
 
 
@@ -409,6 +468,7 @@ def test_content_length_mismatch_is_detected_without_an_exception_from_http(
             sources_dir=tmp_path / "s",
             record=True,
             opener=lambda *_a, **_k: Response(),
+            sleep=lambda _s: None,
         )
     assert e.value.code == "TRUNCATED_DOWNLOAD" and "received 3 bytes" in str(e.value)
     assert leftovers(tmp_path / "c") == []
@@ -420,6 +480,92 @@ def test_truncated_zip_with_honest_length_is_rejected(tmp_path: Path) -> None:
             record(tmp_path, served)
         assert e.value.code == "TRUNCATED_DOWNLOAD"
     assert leftovers(tmp_path / "c") == []
+
+
+# The bytes to change, counted from the start of a record: the first entry in the archive's list of
+# files (flags 8 and 9, unpacked size 24, name 46), or the end record, which says where that list
+# starts (16 to 19).
+@pytest.mark.parametrize(
+    ("signature", "changes"),
+    [
+        (b"PK\x01\x02", {8: 1}),
+        (b"PK\x01\x02", {24: 0}),
+        (b"PK\x01\x02", {9: 8, 46: 255}),
+        (b"PK\x05\x06", {19: 1}),
+    ],
+    ids=["encrypted", "claims to be empty", "name is not UTF-8", "wrong start"],
+)
+def test_an_archive_that_cannot_be_unpacked_is_rejected(
+    tmp_path: Path, signature: bytes, changes: dict[int, int]
+) -> None:
+    payload = bytearray(make_zip(MEMBERS))
+    start = payload.index(signature)
+    for offset, value in changes.items():
+        payload[start + offset] = value
+    for served in serve(bytes(payload), MEMBERS):
+        with pytest.raises(PipelineError) as e:
+            record(tmp_path, served)
+        assert e.value.code == "TRUNCATED_DOWNLOAD"
+    assert leftovers(tmp_path / "c") == [] and not (tmp_path / "s" / "sk.json").exists()
+
+
+def test_an_archive_that_unpacks_to_too_much_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("cantre_pipeline.acquire.MAX_UNPACKED_BYTES", 1_000)
+    members = {**MEMBERS, "NRWN_SK_2_0_STATION.dbf": bytes(1_000)}
+    for served in serve(make_zip(members), members):
+        with pytest.raises(PipelineError) as e:
+            record(tmp_path, served)
+        assert e.value.code == "UNSAFE_ARCHIVE"
+    assert leftovers(tmp_path / "c") == [] and not (tmp_path / "s" / "sk.json").exists()
+
+
+def test_an_archive_of_too_many_files_and_folders_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    members = {**MEMBERS, "a/b/readme.txt": b""}  # one more file, in two folders
+    monkeypatch.setattr("cantre_pipeline.acquire.MAX_MEMBERS", len(MEMBERS) + 2)
+    for served in serve(make_zip(members), members):
+        with pytest.raises(PipelineError) as e:
+            record(tmp_path, served)
+        assert e.value.code == "UNSAFE_ARCHIVE"
+        assert leftovers(tmp_path / "c") == [] and not (tmp_path / "s" / "sk.json").exists()
+        monkeypatch.setattr("cantre_pipeline.acquire.MAX_MEMBERS", len(MEMBERS) + 3)
+        assert record(tmp_path, served)[0].sha256 == served.sha256
+
+
+def test_an_archive_that_python_unpacks_without_a_limit_is_rejected(tmp_path: Path) -> None:
+    for served in serve(make_zip(MEMBERS, zipfile.ZIP_BZIP2), MEMBERS):
+        with pytest.raises(PipelineError) as e:
+            record(tmp_path, served)
+        assert e.value.code == "TRUNCATED_DOWNLOAD"
+    assert leftovers(tmp_path / "c") == [] and not (tmp_path / "s" / "sk.json").exists()
+
+
+def test_a_member_is_unpacked_only_as_far_as_it_declares(tmp_path: Path) -> None:
+    # The limit counts the declared sizes, so a member that holds more must not get past it.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("NRWN_SK_2_0_TRACK.dbf", bytes(20_000_000))
+    payload = buf.getvalue().replace(struct.pack("<L", 20_000_000), struct.pack("<L", 10))
+    for served in serve(payload, {}):
+        tracemalloc.start()
+        with pytest.raises(PipelineError) as e:
+            record(tmp_path, served)
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()
+        assert e.value.code == "TRUNCATED_DOWNLOAD"  # the checksum is that of all 20 MB
+        assert peak < 10_000_000
+    assert leftovers(tmp_path / "c") == []
+
+
+def test_every_recorded_source_is_within_the_limits() -> None:
+    for path in SOURCES.glob("*.json"):
+        rec = load_source(SOURCES, path.stem)
+        assert rec.contentLength <= MAX_DOWNLOAD_BYTES, path.name
+        assert sum(m.size for m in rec.members) <= MAX_UNPACKED_BYTES, path.name
+        assert len(rec.members) <= MAX_MEMBERS, path.name
 
 
 def test_non_utf8_prj_is_schema_drift(tmp_path: Path) -> None:
@@ -461,7 +607,8 @@ def test_short_extraction_is_detected_in_verify_mode(
 ) -> None:
     import cantre_pipeline.acquire as mod
 
-    rec, _ = record(tmp_path, served_zip)
+    rec, extracted = record(tmp_path, served_zip)
+    shutil.rmtree(extracted)  # an intact folder would be used as it is
     real = mod._write_member
     monkeypatch.setattr(
         mod, "_write_member", lambda t, d: None if t.suffix == ".shp" else real(t, d)
@@ -503,8 +650,6 @@ def test_write_failure_names_cantre_raw_dir_and_path_length(
 def test_corrupt_file_copy_is_detected(
     tmp_path: Path, served_csv: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import shutil
-
     monkeypatch.setattr(shutil, "copyfile", lambda _s, d: Path(d).write_bytes(b"junk"))
     with pytest.raises(PipelineError) as e:
         record(tmp_path, served_csv, "tc-gci")

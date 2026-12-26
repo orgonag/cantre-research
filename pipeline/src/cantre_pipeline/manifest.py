@@ -50,6 +50,8 @@ class ProvinceTotals:
         isolated_anchors: Kept anchors that belong to no interval.
         assets_by_kind: Asset count per asset kind.
         tiles: Keys of the tiles that hold this province's data.
+        track_record_years: Every year in which a TRACK record was created or revised; the
+            manifest gives the oldest and the newest.
     """
 
     chain_km: float
@@ -59,6 +61,7 @@ class ProvinceTotals:
     isolated_anchors: int
     assets_by_kind: Mapping[str, int]
     tiles: tuple[str, ...]
+    track_record_years: tuple[int, ...] = ()
 
 
 def national_dataset_version(
@@ -130,9 +133,9 @@ class FileRef:
         }
 
 
-def _province_json(t: ProvinceTotals, package_version: str) -> dict[str, Any]:
-    return {
-        "packageVersion": package_version,
+def _province_json(t: ProvinceTotals, package: SourceRecord) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "packageVersion": package.packageVersion,
         "chainKm": t.chain_km,
         "calibratedKm": t.calibrated_km,
         "calibratedKmPostedOnly": t.calibrated_km_posted_only,
@@ -141,6 +144,11 @@ def _province_json(t: ProvinceTotals, package_version: str) -> dict[str, Any]:
         "assetsByKind": dict(sorted(t.assets_by_kind.items())),
         "tiles": sorted(t.tiles),
     }
+    # A record cannot be younger than the package that holds it: a later year is a typing error.
+    years = [y for y in t.track_record_years if y <= int(package.retrievedUtc[:4])]
+    if years:
+        out["trackRecordYears"] = {"oldest": min(years), "newest": max(years)}
+    return out
 
 
 def _source_json(s: SourceRecord) -> dict[str, Any]:
@@ -164,15 +172,17 @@ def build_manifest(
     Sources are sorted by ``sourceId``, tiles by key. ``dataset_version`` defaults to the
     per-province :data:`~cantre_pipeline.tiles.DATASET_VERSION`; a national build passes
     :func:`national_dataset_version`. Each province's ``packageVersion`` (the NRWN version, e.g.
-    ``"2.0"``) is copied from the source record whose ``sourceId`` is the province code.
+    ``"2.0"``) is copied from the source record whose ``sourceId`` is the province code. Its
+    ``trackRecordYears`` leaves out years after that record's download, and is absent when no
+    TRACK record has a usable date.
 
     Raises:
         ValueError: if a tile in ``tiles_bytes`` is listed by no province in ``totals``, or a
             province in ``totals`` has no source record.
     """
-    package_versions = {s.sourceId: s.packageVersion for s in sources}
+    packages = {s.sourceId: s for s in sources}
     for code in totals:
-        if code not in package_versions:
+        if code not in packages:
             raise ValueError(f"province {code} has no source record")
     entries: list[dict[str, Any]] = []
     for key in sorted(tiles_bytes):
@@ -200,7 +210,7 @@ def build_manifest(
         "config": asdict(cfg),
         "configSha256": config_sha256(cfg),
         "sources": [_source_json(s) for s in sorted(sources, key=lambda s: s.sourceId)],
-        "provinces": {p: _province_json(t, package_versions[p]) for p, t in sorted(totals.items())},
+        "provinces": {p: _province_json(t, packages[p]) for p, t in sorted(totals.items())},
         "tiles": entries,
     }
 

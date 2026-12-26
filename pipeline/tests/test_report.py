@@ -130,8 +130,8 @@ def test_unverified_bridge_does_not_evict_a_posted_anchor(built: Path) -> None:
 def test_posted_only_exceeds_all_tier_when_a_lower_tier_anchor_breaks_the_interval(
     built: Path,
 ) -> None:
-    """Ruling R17: the TC anchor LT is 0.5 mi off; posted-only rebuilds L0-LX in one piece."""
+    """Ruling R17: the TC anchor LT is 0.2 mi off; posted-only rebuilds L0-LX in one piece."""
     lambda_ = by_name(load(built, "reports/coverage-sk.json"))["Lambda"]
     assert lambda_["anchorsByTier"] == {"posted": 2, "tc": 1, "unverified": 0}
     assert lambda_["calibratedKmPostedOnly"] == pytest.approx(5.221, abs=0.002)
-    assert lambda_["calibratedKm"] == pytest.approx(0.653, abs=0.002)  # only L0-LT survives
+    assert lambda_["calibratedKm"] == pytest.approx(3.916, abs=0.002)  # only L0-LT survives

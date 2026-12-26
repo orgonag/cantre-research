@@ -413,6 +413,32 @@ describe('MATCHED_SUBDIVISION range (Decision 9, ruling R11)', () => {
     expect(r.reasons).toContain('MULTIPLE_TRACKS');
   });
 
+  it('one weak end of one track lowers the tier, and the steeper track sets the band', () => {
+    const net = network({
+      coverage: [coverageAround(ORIGIN, 5000)],
+      chains: [
+        straightChain('A', ORIGIN, 0, 2000),
+        straightChain('A2', ORIGIN, 0, 2000, { lateralM: -5 }),
+      ],
+      intervals: [
+        interval('iA', 'A', [
+          { s: 0, mp: 0, tier: 'unverified' },
+          { s: 2000, mp: 2 },
+        ]),
+        interval('iA2', 'A2', [
+          { s: 0, mp: 0.25 },
+          { s: 2000, mp: 1.25 },
+        ]),
+      ],
+    });
+    const r = at(net);
+    expect(r.status).toBe('MATCHED_SUBDIVISION');
+    expect(r.mpRange).not.toBeNull();
+    expect(r.tier).toBe('unverified');
+    // 5 m x 2 mi / 2000 m on the first track, half of that on the second.
+    expect(r.mpBandMi).toBeCloseTo((5 * 2) / 2000, 6);
+  });
+
   it('tracks whose mileposts differ by more than the band give TRACK_MP_DISAGREE', () => {
     const r = at(parallel('disagree'));
     expect(r.status).toBe('MATCHED_SUBDIVISION');

@@ -26,12 +26,12 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from cantre_pipeline.acquire import acquire
+from cantre_pipeline.acquire import acquire, load_source
 from cantre_pipeline.build import build_province
 from cantre_pipeline.config import PipelineConfig
 from cantre_pipeline.errors import PipelineError
 from cantre_pipeline.national import ProvinceInput, build_national, check_snapshot_date
-from cantre_pipeline.provinces import PROVINCES
+from cantre_pipeline.provinces import PROVINCES, source_spec
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SOURCES_DIR = REPO_ROOT / "pipeline" / "sources"
@@ -64,6 +64,8 @@ def _build(args: argparse.Namespace, sources_dir: Path) -> int:
     """Run the ``build`` command; see the module docstring for the exit codes."""
     started = time.perf_counter()
     province = str(args.province).lower()
+    if source_spec(province).kind != "zip":
+        raise PipelineError("UNKNOWN_PROVINCE", f"{province!r} is a source, not a province")
     cache: Path = args.raw if args.raw is not None else raw_dir()
     cache.mkdir(parents=True, exist_ok=True)
     nrwn_rec, nrwn_dir = acquire(province, cache_dir=cache, sources_dir=sources_dir)
@@ -189,11 +191,19 @@ def main(argv: Sequence[str] | None = None, *, sources_dir: Path | None = None) 
             return _build(args, sources)
         if args.command == "national":
             return _national(args, sources)
+        source_id = args.source_id.lower()
+        old = (
+            load_source(sources, source_id)
+            if args.record and (sources / f"{source_id}.json").exists()
+            else None
+        )
         rec, directory = acquire(
-            args.source_id, cache_dir=raw_dir(), sources_dir=sources, record=args.record
+            source_id, cache_dir=raw_dir(), sources_dir=sources, record=args.record
         )
     except PipelineError as exc:
         print(f"{exc.code}: {exc}", file=sys.stderr)
         return 2
+    if old is not None:
+        print(f"{old.sourceId} was sha256={old.sha256} bytes={old.contentLength}")
     print(f"{rec.sourceId} sha256={rec.sha256} bytes={rec.contentLength} dir={directory}")
     return 0

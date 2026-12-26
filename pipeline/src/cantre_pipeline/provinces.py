@@ -82,12 +82,17 @@ def source_spec(source_id: str) -> SourceSpec:
     """Return the :class:`SourceSpec` for ``source_id`` (a province code or ``"tc-gci"``).
 
     Raises:
-        PipelineError: ``UNKNOWN_PROVINCE`` when the id is not registered.
+        PipelineError: ``UNKNOWN_PROVINCE`` when the id is not registered; the message says so
+            when it is a code for which NRCan publishes no package.
     """
     if source_id == TC_GCI.sourceId:
         return TC_GCI
     if source_id in PROVINCES:
         return SourceSpec(
             source_id, "zip", PROVINCES[source_id], "Natural Resources Canada", NRWN_CATALOGUE
+        )
+    if source_id in NO_PACKAGE:
+        raise PipelineError(
+            "UNKNOWN_PROVINCE", f"NRCan publishes no rail network package for {source_id!r}"
         )
     raise PipelineError("UNKNOWN_PROVINCE", f"unknown source id {source_id!r}")

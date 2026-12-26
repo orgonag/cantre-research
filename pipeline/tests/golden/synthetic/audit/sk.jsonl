@@ -1,6 +1,6 @@
 {"detail":"predicted MP 31.073 from K0-KX, actual MP 31.370 (limit 0.05 mi)","layer":"ANCHOR","nid":"KM1","reason":"UNVERIFIED_DEVIATION","severity":"rejected"}
-{"detail":"predicted MP 12.125 from X2-X9, actual MP 12.530 (limit 0.05 mi)","layer":"ANCHOR","nid":"M2","reason":"UNVERIFIED_DEVIATION","severity":"rejected"}
-{"detail":"slope to previous 2.570, slope to next 1.350; bridge X3-X6 is consistent","layer":"ANCHOR","nid":"X5","reason":"ANCHOR_OUTLIER","severity":"rejected"}
+{"detail":"slope to previous 1.949, slope to next 0.047; 0.40 mi off bridge X2-X9, which is consistent","layer":"ANCHOR","nid":"M2","reason":"ANCHOR_OUTLIER","severity":"rejected"}
+{"detail":"slope to previous 2.570, slope to next 1.350; 4.00 mi off bridge X3-X6, which is consistent","layer":"ANCHOR","nid":"X5","reason":"ANCHOR_OUTLIER","severity":"rejected"}
 {"detail":"4 segments close on themselves in subdivision S7","layer":"CHAIN","nid":"ch_25ba407aa1ab2ac2","reason":"CHAIN_CYCLE","severity":"info"}
 {"detail":"TCID '-1' has no TC row","layer":"CROSSING","nid":"B0","reason":"TC_NO_ROW","severity":"info"}
 {"detail":"TCID '-1' has no TC row","layer":"CROSSING","nid":"B1","reason":"TC_NO_ROW","severity":"info"}

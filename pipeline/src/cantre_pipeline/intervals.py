@@ -30,26 +30,48 @@ of core's ``interpolateMilepost``; across an interval boundary nothing is ever i
    best-tier member (Decision 8; ties: smallest mp, then s, then id), the union of the
    ``member_nids`` and the largest residual. Every member gets an ``ANCHOR_COLLAPSED`` info line.
 3. **pair_ok(a, b)**, for ``a`` before ``b``: ``Δs = s_b - s_a > 0``; ``|Δmp| > mp_equal_tol_mi``;
-   and either ``Δs < slope_min_span_m`` (too short for the slope to mean anything) or
-   ``| |Δmp| * 1609.344 / Δs - 1 | <= slope_tolerance``. A true track mile is 1609.344 m, so the
-   implied slope of an honest pair is 1.
-4. **Outliers** (ruling R18: a lower tier never evicts a higher one). Repeat until stable: an
-   interior anchor ``k`` is an outlier when neither
-   ``pair_ok(k-1, k)`` nor ``pair_ok(k, k+1)`` holds, ``pair_ok(k-1, k+1)`` holds, and the sign
-   of that bridge agrees with every neighbouring pair ``(k-2, k-1)`` and ``(k+1, k+2)`` that is
-   itself ok, and neither bridge end ``k-1`` or ``k+1`` has a worse tier (higher ``TIER_RANK``)
-   than ``k`` (so unverified anchors can never bridge a posted one away). Several candidates in
-   one pass: drop one only, the worst first (highest
-   ``TIER_RANK``, then the largest slope error of its two bad pairs, then s, mp and id),
-   then re-test.
-   Each drop is an ``ANCHOR_OUTLIER`` ``rejected`` line carrying both slopes.
-5. **Unverified check** (Decision 3, ruling R4). ``H`` is the anchors left after step 2 whose
-   tier is not ``unverified``, run through steps 3 and 4 on their own. For an unverified anchor
-   ``u`` of the main set that lies strictly between consecutive ``h1, h2`` in ``H`` with
-   ``pair_ok(h1, h2)``, the anchor is dropped when
-   ``|u.mp - interpolate(h1, h2, u.s)| > unverified_max_deviation_mi`` (``UNVERIFIED_DEVIATION``
-   ``rejected``, detail has predicted and actual MP). ``H`` is only the reference set: anchors
-   the sub-pass removed from ``H`` stay in the main set unless the main step 4 removed them.
+   ``error(a, b) = | |Δmp| - Δs / 1609.344 | <= pair_max_error_mi`` (miles); and
+   ``misfit(a, b) <= slope_tolerance``, where ``misfit`` is the same disagreement between mileage
+   and track as a fraction of the track length, or of ``slope_min_span_m`` when that is longer:
+   ``| |Δmp| * 1609.344 - Δs | / max(Δs, slope_min_span_m)`` (metres over metres). A true track
+   mile is 1609.344 m, so an honest pair has misfit 0. From ``slope_min_span_m`` up this is the
+   slope test ``| |Δmp| * 1609.344 / Δs - 1 | <= slope_tolerance``. Below it the 0.01 mi posting
+   step (about 8 m per anchor) makes a ratio meaningless, so the allowance stops shrinking with
+   the span and holds at ``slope_tolerance * slope_min_span_m`` (120 m). It is never unlimited:
+   up to 0.1.1 any jump between close anchors passed, and mileposts were interpolated across
+   changes of mileage system (ruling R31, ``docs/RESEARCH.md``). The limit in miles does the same
+   for long spans, where 15 % would hide several miles (ruling R32).
+4. **Outliers**, one tier at a time, the best first (ruling R39): the anchors of a tier are
+   judged among the ones kept so far and their own. So a lower tier can neither evict a higher
+   one (ruling R18) nor stand between a wrong anchor and the higher tier that contradicts it.
+   Repeat until stable: an interior anchor ``k`` of the tier is an outlier when its neighbours
+   ``k-1`` and ``k+1`` are consistent without it, ``pair_ok(k-1, k+1)``, and either of these holds:
+
+   - neither ``pair_ok(k-1, k)`` nor ``pair_ok(k, k+1)``;
+   - the neighbours contradict it (ruling R32): its deviation, the distance of its mileage from
+     the straight line between them at its position, is more than ``outlier_min_deviation_mi``
+     and at least ``outlier_min_deviation_ratio`` times ``error(k-1, k+1)``. A wrong posting
+     disturbs both of its pairs and leaves the neighbours in agreement; one of the pairs can
+     still pass the slope test. A real change in the length of the line on one side of ``k``
+     shows in ``error(k-1, k+1)`` in full, at least as large as the deviation, so ``k`` stays.
+
+   In both cases the sign of the bridge ``(k-1, k+1)`` must agree with every neighbouring pair
+   ``(k-2, k-1)`` and ``(k+1, k+2)`` that is itself ok. Several candidates in one round: drop one
+   only, the worst first (the larger misfit of its two pairs, then the larger deviation, then s,
+   mp and id), then re-test. Two neighbours that contradict each other often share their worst
+   pair, so their misfit is the same number and the deviation decides (ruling R40).
+   Each drop is an ``ANCHOR_OUTLIER`` ``rejected`` line carrying both slopes and the deviation.
+5. **Unverified check** (Decision 3, rulings R4 and R39). ``H`` is what step 4 keeps of the tiers
+   better than ``unverified``. Between consecutive ``h1, h2`` in ``H`` with ``pair_ok(h1, h2)`` an
+   unverified anchor ``u`` is dropped (``UNVERIFIED_DEVIATION`` ``rejected``, detail has the
+   predicted and the actual MP and the cause)
+
+   - when ``|u.mp - interpolate(h1, h2, u.s)| > unverified_max_deviation_mi``;
+   - when it leaves a hole: while a pair from ``h1`` to ``h2`` is not ok, or does not run in the
+     direction of ``(h1, h2)``, its unverified member farthest from the line goes (ties: s, mp,
+     id). ``h1, h2`` alone calibrate the stretch and ``u`` is within the limit of their line, so
+     it may make the mileage finer but not take it away.
+
    Unverified anchors outside such a pair are kept. Step 4 is not re-run after step 5 drops
    anchors (simple and documented; the split in step 6 handles any pair that this leaves bad).
 6. **Split.** Walk consecutive pairs. The current interval's direction is the sign of its
@@ -65,11 +87,12 @@ All thresholds are EXPERIMENTAL (see :class:`~cantre_pipeline.config.PipelineCon
 """
 
 import math
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from itertools import pairwise
 
-from cantre_pipeline.anchors import TIER_RANK, QualifiedAnchor
+from cantre_pipeline.anchors import TIER_RANK, AnchorTier, QualifiedAnchor
 from cantre_pipeline.audit import AuditReason, AuditRecord, Severity
 from cantre_pipeline.chains import Chain
 from cantre_pipeline.config import PipelineConfig
@@ -141,23 +164,46 @@ def _slope(a: QualifiedAnchor, b: QualifiedAnchor) -> float:
     return abs(b.mp - a.mp) * METRES_PER_MILE / ds
 
 
+def _misfit(a: QualifiedAnchor, b: QualifiedAnchor, cfg: PipelineConfig) -> float:
+    """``| |Δmp| * 1609.344 - Δs | / max(Δs, slope_min_span_m)``, metres over metres (step 3).
+
+    ``inf`` for an equal-mileage or non-advancing pair, which no allowance can excuse.
+    """
+    ds = b.s_m - a.s_m
+    if ds <= 0 or b.mp == a.mp:
+        return math.inf
+    # |slope - 1| * Δs / max(Δs, L): the plain slope test, unchanged to the last bit, from L up.
+    return abs(_slope(a, b) - 1.0) * min(1.0, ds / cfg.slope_min_span_m)
+
+
+def _error_mi(a: QualifiedAnchor, b: QualifiedAnchor) -> float:
+    """``| |Δmp| - Δs / 1609.344 |``: how far mileage and track length disagree, miles."""
+    return abs(abs(b.mp - a.mp) - (b.s_m - a.s_m) / METRES_PER_MILE)
+
+
 def _pair_ok(a: QualifiedAnchor, b: QualifiedAnchor, cfg: PipelineConfig) -> bool:
     """Step 3 rule for ``a`` before ``b`` (module docstring)."""
-    ds = b.s_m - a.s_m
-    if not ds > 0:
-        return False
     if not abs(b.mp - a.mp) > cfg.mp_equal_tol_mi + _EPS_MI:
         return False
-    if ds < cfg.slope_min_span_m:
-        return True
-    return abs(_slope(a, b) - 1.0) <= cfg.slope_tolerance
+    if _error_mi(a, b) > cfg.pair_max_error_mi + _EPS_MI:
+        return False
+    return _misfit(a, b, cfg) <= cfg.slope_tolerance
 
 
-def _slope_error(a: QualifiedAnchor, b: QualifiedAnchor) -> float:
-    """``|slope - 1|`` of a pair; ``inf`` for an equal-mileage or non-advancing pair."""
-    if b.mp == a.mp:
-        return math.inf
-    return abs(_slope(a, b) - 1.0)
+def _deviation(before: QualifiedAnchor, a: QualifiedAnchor, after: QualifiedAnchor) -> float:
+    """How far the mileage of ``a`` is from the straight line between its neighbours, miles."""
+    return abs(a.mp - _lerp(before, after, a.s_m))
+
+
+def _contradicted(
+    before: QualifiedAnchor, a: QualifiedAnchor, after: QualifiedAnchor, cfg: PipelineConfig
+) -> bool:
+    """Step 4, second case: the neighbours of ``a`` agree with each other and not with it."""
+    deviation = _deviation(before, a, after)
+    return (
+        deviation > cfg.outlier_min_deviation_mi + _EPS_MI
+        and deviation >= cfg.outlier_min_deviation_ratio * _error_mi(before, after)
+    )
 
 
 def _sign(a: QualifiedAnchor, b: QualifiedAnchor) -> int:
@@ -275,80 +321,101 @@ def _resolve_conflicts(
 
 
 def _outliers(
-    anchors: list[QualifiedAnchor], cfg: PipelineConfig, audit: list[AuditRecord] | None
+    anchors: list[QualifiedAnchor],
+    tier: AnchorTier,
+    cfg: PipelineConfig,
+    audit: list[AuditRecord],
 ) -> list[QualifiedAnchor]:
-    """Step 4: drop interior outliers, one per round, worst first, until stable."""
+    """Step 4 for one tier: drop its interior outliers, one per round, worst first, until stable.
+
+    ``anchors`` holds the anchors of ``tier`` and the kept ones of the better tiers.
+    """
     cur = list(anchors)
     while True:
-        best: tuple[tuple[int, float, float, float, str], int] | None = None
+        best: tuple[tuple[float, float, float, float, str], int] | None = None
         for k in range(1, len(cur) - 1):
             p, a, n = cur[k - 1], cur[k], cur[k + 1]
-            if _pair_ok(p, a, cfg) or _pair_ok(a, n, cfg) or not _pair_ok(p, n, cfg):
+            if a.tier != tier or not _pair_ok(p, n, cfg):
                 continue
-            if TIER_RANK[p.tier] > TIER_RANK[a.tier] or TIER_RANK[n.tier] > TIER_RANK[a.tier]:
-                continue  # ruling R18: a worse-tier bridge end never evicts anchor k
+            if (_pair_ok(p, a, cfg) or _pair_ok(a, n, cfg)) and not _contradicted(p, a, n, cfg):
+                continue
             bridge = _sign(p, n)
             if k >= 2 and _pair_ok(cur[k - 2], p, cfg) and _sign(cur[k - 2], p) != bridge:
                 continue
             if k + 2 < len(cur) and _pair_ok(n, cur[k + 2], cfg) and _sign(n, cur[k + 2]) != bridge:
                 continue
-            err = max(_slope_error(p, a), _slope_error(a, n))
-            key = (-TIER_RANK[a.tier], -err, a.s_m, a.mp, a.id)
+            err = max(_misfit(p, a, cfg), _misfit(a, n, cfg))
+            key = (-err, -_deviation(p, a, n), a.s_m, a.mp, a.id)
             if best is None or key < best[0]:
                 best = (key, k)
         if best is None:
             return cur
         k = best[1]
-        if audit is not None:
-            a = cur[k]
-            audit.append(
-                _audit(
-                    a,
-                    "ANCHOR_OUTLIER",
-                    "rejected",
-                    f"slope to previous {_fmt(_slope(cur[k - 1], a))}, "
-                    f"slope to next {_fmt(_slope(a, cur[k + 1]))}; "
-                    f"bridge {cur[k - 1].id}-{cur[k + 1].id} is consistent",
-                )
+        p, a, n = cur[k - 1], cur[k], cur[k + 1]
+        audit.append(
+            _audit(
+                a,
+                "ANCHOR_OUTLIER",
+                "rejected",
+                f"slope to previous {_fmt(_slope(p, a))}, slope to next {_fmt(_slope(a, n))}; "
+                f"{_deviation(p, a, n):.2f} mi off bridge {p.id}-{n.id}, "
+                f"which is consistent",
             )
+        )
         del cur[k]
 
 
 def _unverified_check(
-    main: list[QualifiedAnchor],
-    ref: list[QualifiedAnchor],
+    anchors: list[QualifiedAnchor],
+    better: list[QualifiedAnchor],
     cfg: PipelineConfig,
     audit: list[AuditRecord],
 ) -> list[QualifiedAnchor]:
-    """Step 5 (Decision 3, ruling R4): drop unverified anchors far from the higher-tier line."""
-    ref_s = [h.s_m for h in ref]
+    """Step 5 (Decision 3, rulings R4 and R39) for ``anchors``, of which ``better`` are ``H``."""
+    in_h = {h.id for h in better}
     kept: list[QualifiedAnchor] = []
-    for u in main:
-        if u.tier != "unverified":
-            kept.append(u)
-            continue
-        j = bisect_right(ref_s, u.s_m)  # ref[j-1].s <= u.s < ref[j].s
-        if j == 0 or j == len(ref) or ref_s[j - 1] == u.s_m:  # outside, or exactly on an h
-            kept.append(u)
-            continue
-        h1, h2 = ref[j - 1], ref[j]
-        if not _pair_ok(h1, h2, cfg):
-            kept.append(u)
-            continue
-        predicted = _lerp(h1, h2, u.s_m)
-        if abs(u.mp - predicted) > cfg.unverified_max_deviation_mi + _EPS_MI:
-            audit.append(
-                _audit(
-                    u,
-                    "UNVERIFIED_DEVIATION",
-                    "rejected",
-                    f"predicted MP {predicted:.3f} from {h1.id}-{h2.id}, actual MP {u.mp:.3f} "
-                    f"(limit {cfg.unverified_max_deviation_mi} mi)",
-                )
-            )
-        else:
-            kept.append(u)
+    last = -1  # index in `kept` of the latest member of H
+    for a in anchors:
+        kept.append(a)
+        if a.id in in_h:
+            if last >= 0:
+                kept[last:] = _between(kept[last:], cfg, audit)
+            last = len(kept) - 1
     return kept
+
+
+def _between(
+    run: list[QualifiedAnchor], cfg: PipelineConfig, audit: list[AuditRecord]
+) -> list[QualifiedAnchor]:
+    """Step 5 for two consecutive members of ``H`` (the ends) and the unverified ones between."""
+    h1, h2 = run[0], run[-1]
+    if not _pair_ok(h1, h2, cfg):
+        return run
+
+    predicted = {u.id: _lerp(h1, h2, u.s_m) for u in run[1:-1]}
+
+    def deviation(u: QualifiedAnchor) -> float:
+        return abs(u.mp - predicted[u.id])
+
+    def drop(u: QualifiedAnchor, why: str) -> None:
+        detail = f"predicted MP {predicted[u.id]:.3f} from {h1.id}-{h2.id}, actual MP {u.mp:.3f}"
+        audit.append(_audit(u, "UNVERIFIED_DEVIATION", "rejected", f"{detail} ({why})"))
+        run.remove(u)
+
+    for u in run[1:-1]:
+        if deviation(u) > cfg.unverified_max_deviation_mi + _EPS_MI:
+            drop(u, f"limit {cfg.unverified_max_deviation_mi} mi")
+    while True:
+        breaks = [
+            u
+            for a, b in pairwise(run)
+            if not _pair_ok(a, b, cfg) or _sign(a, b) != _sign(h1, h2)
+            for u in (a, b)
+            if u.tier == "unverified"
+        ]
+        if not breaks:
+            return run
+        drop(min(breaks, key=lambda u: (-deviation(u), u.s_m, u.mp, u.id)), "leaves a hole")
 
 
 def _split(chain_id: str, anchors: list[QualifiedAnchor], cfg: PipelineConfig) -> list[Interval]:
@@ -399,9 +466,12 @@ def build_intervals(
     )
     resolved = _resolve_conflicts(own, cfg, audit)  # step 1 (ruling R12)
     collapsed = _collapse(resolved, cfg, audit)  # step 2
-    main = _outliers(collapsed, cfg, audit)  # step 4 on the full set
-    # Step 5 reference: the higher tiers alone, outlier pass on their own (ruling R4). Its drops
-    # are not audited here; the main pass decides what leaves the set.
-    ref = _outliers([a for a in collapsed if a.tier != "unverified"], cfg, None)
-    kept = _unverified_check(main, ref, cfg, audit)
+    better: list[QualifiedAnchor] = []
+    kept: list[QualifiedAnchor] = []
+    for tier in sorted(TIER_RANK, key=TIER_RANK.__getitem__):  # step 4, best tier first
+        better, passed = kept, {a.id for a in kept}
+        joined = [a for a in collapsed if a.id in passed or a.tier == tier]
+        kept = _outliers(joined, tier, cfg, audit)
+    # Step 5. The last tier is "unverified", so `better` is H.
+    kept = _unverified_check(kept, better, cfg, audit)
     return _split(chain.id, kept, cfg), kept, audit  # step 6

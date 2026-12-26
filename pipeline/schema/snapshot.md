@@ -9,8 +9,8 @@ and along-chain distances, the segments that belong to no chain, the milepost an
 intervals, and the assets. It is downloaded once and loaded whole. It does not replace the tiles
 (`cantre.tile/1`) for the pipeline's own purposes; it is what the app reads.
 
-Research use only. The data are mostly 2016 vintage, are not surveyed, and carry no safety
-guarantee.
+Research use only. The data are not surveyed and carry no safety guarantee. The track records are
+from 2012 to 2017, depending on the province.
 
 ## 1. Files and names
 
@@ -80,7 +80,8 @@ Sizes must fit a `u32` (under 4 GiB); the pipeline refuses to write a larger sec
   is the string the matcher compares. The app should treat a snapshot whose version differs from
   the manifest's as corrupt.
 * `snapshotDate`: `YYYY-MM-DD`, the vintage label shown to the user (the latest source retrieval
-  date, or the date given to the build). It is not the build time.
+  date, or the date given to the build). It is not the build time. The age of the track records is
+  in the manifest only (`trackRecordYears`).
 * `attribution`: the OGL-Canada sentence to display.
 * `packageVersions`: the NRWN package version of each province, by lower-case province code
   (`"2.0"` for most, `"1.0"` for NL, NT and YT). Provinces with no package (NU, PE) are absent.

@@ -9,6 +9,7 @@ from cantre_pipeline.audit import AuditRecord
 from cantre_pipeline.chains import build_chains
 from cantre_pipeline.config import PipelineConfig
 from cantre_pipeline.geodesy import LatLon, metres_per_degree
+from cantre_pipeline.intervals import build_intervals
 from cantre_pipeline.reader import read_tc_inventory
 from cantre_pipeline.validate import load_network
 from fixtures.builder import NrwnFixture
@@ -113,6 +114,19 @@ def test_posted_marker_post_station_and_bridge_are_posted_tier(tmp_path: Path) -
     ]
 
 
+def test_posted_bridge_anchors_at_its_middle_whichever_end_is_stored_first(tmp_path: Path) -> None:
+    ends = [P(0.5), P(0.9)]
+    found = []
+    for name, line in (("a", ends), ("b", ends[::-1])):
+        (tmp_path / name).mkdir()
+        fx = base(tmp_path / name)
+        fx.bridge("B1", line, "T1", mp=3.0, qualifier="Posted")
+        (a,) = qualify(fx)[0]
+        found.append(a.s_m)
+    assert found[0] == pytest.approx(0.007 * LON_M, rel=1e-3)
+    assert found[1] == pytest.approx(found[0], abs=0.01)
+
+
 def test_unknown_structure_is_not_an_anchor(tmp_path: Path) -> None:
     fx = base(tmp_path)
     fx.culvert("C1", P(0.5), "T1", mp=4.0)
@@ -165,6 +179,16 @@ def test_tc_subdivision_name_mismatch_is_not_joined(tmp_path: Path) -> None:
     fx.tc_row(503, mile=5.0, subdivision="Gamma")
     anchors, audit = qualify(fx)
     assert anchors == [] and rejected(audit) == ["TC_SUBDIVISION_MISMATCH"]
+
+
+def test_tc_row_joins_when_the_names_differ_only_by_accents(tmp_path: Path) -> None:
+    fx = NrwnFixture(tmp_path)
+    sub = ("S1", "Cascapedia")
+    fx.track("T1", [P(0), P(2)], sub=sub)
+    fx.crossing("X1", P(0.5), "T1", qualifier="Unknown", tcid=505, sub=sub)
+    fx.tc_row(505, mile=1.5, subdivision="Cascapédia")
+    anchors, audit = qualify(fx)
+    assert audit == [] and [(a.tier, a.mp) for a in anchors] == [("tc", 1.5)]
 
 
 def test_tc_bad_mile_is_not_joined(tmp_path: Path) -> None:
@@ -389,6 +413,45 @@ def test_same_crossingid_on_two_chains_stays_two_anchors(tmp_path: Path) -> None
     assert len(anchors) == 2 and audit == []
     assert anchors[0].chain_id != anchors[1].chain_id
     assert {a.member_nids for a in anchors} == {("Xa",), ("Xb",)}
+
+
+def test_one_crossing_on_both_tracks_of_a_line_that_turns_back_stays_two_anchors(
+    tmp_path: Path,
+) -> None:
+    # Two main tracks 22 m apart, joined at the east end, are one chain that runs out and back.
+    # The road crosses both, so its two records are metres apart on the ground but 2 km apart along
+    # the chain. Their average would put the milepost near the turn, far from the road.
+    fx = NrwnFixture(tmp_path)
+    fx.track("A", [P(0), P(2)])
+    fx.track("B", [P(2), P(2, 22.2)])
+    fx.track("C", [P(2, 22.2), P(0, 22.2)])
+    for road, i, mp in (("G1", 0.5, 3.00), ("G2", 1.5, 3.43)):
+        fx.crossing(f"{road}a", P(i), "A", mp=mp, crossing_id=road)
+        fx.crossing(f"{road}b", P(i, 22.2), "C", mp=mp, crossing_id=road)
+    anchors, audit = qualify(fx)
+    assert audit == []
+    assert [(a.member_nids, a.mp) for a in anchors] == [
+        (("G1a",), 3.00),
+        (("G2a",), 3.43),
+        (("G2b",), 3.43),
+        (("G1b",), 3.00),
+    ]
+    chain = build_chains(load_network(fx.write(), "sk", CFG), CFG).chains[0]
+    intervals, _, _ = build_intervals(chain, anchors, CFG)
+    assert [iv.anchor_ids for iv in intervals] == [("G1a", "G2a"), ("G2b", "G1b")]
+
+
+def test_a_repeated_nid_gives_anchors_with_different_ids(tmp_path: Path) -> None:
+    # The app refuses a whole snapshot in which two anchors of a chain share an id.
+    fx = base(tmp_path)
+    fx.crossing("X1", P(1.5), "T1", mp=4.0)
+    fx.crossing("X1", P(0.5), "T1", mp=3.0)
+    anchors, audit = qualify(fx)
+    assert [(a.id, a.mp, a.member_nids) for a in anchors] == [
+        ("X1", 3.0, ("X1",)),
+        ("X1~1", 4.0, ("X1",)),
+    ]
+    assert [(r.nid, r.reason, r.severity) for r in audit] == [("X1", "DUPLICATE_NID", "info")]
 
 
 def test_projection_uses_the_referenced_segment_span_only(tmp_path: Path) -> None:

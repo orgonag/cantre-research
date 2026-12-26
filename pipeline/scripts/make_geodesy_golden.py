@@ -22,7 +22,7 @@ import random
 from pathlib import Path
 from typing import Any
 
-from geographiclib.geodesic import Geodesic
+from geographiclib.geodesic import Geodesic  # type: ignore[import-untyped]
 
 from cantre_pipeline.geodesy import (
     CANADA_MAX_LAT,

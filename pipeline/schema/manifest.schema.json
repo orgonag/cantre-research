@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cantre.invalid/schema/manifest.schema.json",
   "title": "CANTRE manifest (cantre.manifest/1)",
-  "description": "Build manifest: versions, configuration, sources, per-province totals (km, counts) and per-tile hashes and sizes (bytes). A national build (python -m cantre_pipeline national) also sets snapshot, assetDetails and snapshotDate, and lists no tiles: the tiles are built and size-checked but only the two data files are deployed.",
+  "description": "Build manifest: versions, configuration, sources, per-province totals (km, counts, years of the track records) and per-tile hashes and sizes (bytes). A national build (python -m cantre_pipeline national) also sets snapshot, assetDetails and snapshotDate, and lists no tiles: the tiles are built and size-checked but only the two data files are deployed.",
   "type": "object",
   "properties": {
     "schema": {
@@ -139,6 +139,25 @@
           "packageVersion": {
             "type": "string",
             "description": "NRWN package version of this province, e.g. 2.0"
+          },
+          "trackRecordYears": {
+            "type": "object",
+            "description": "Oldest and newest year in which a TRACK record of this province, its geometry or its attributes, was created or revised, from the package's own date columns. It dates the records, not a survey of the track. The snapshotDate says only when the package was downloaded. Absent when no record has a usable date, and before pipeline 0.2.0.",
+            "properties": {
+              "oldest": {
+                "type": "integer",
+                "minimum": 1979
+              },
+              "newest": {
+                "type": "integer",
+                "minimum": 1979
+              }
+            },
+            "required": [
+              "oldest",
+              "newest"
+            ],
+            "additionalProperties": false
           },
           "chainKm": {
             "type": "number",

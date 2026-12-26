@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cantre-pipeline"
-version = "0.1.1"
+version = "0.2.0"
 description = "CANTRE data pipeline: NRWN rail network to chains, anchors, intervals and tiles."
 readme = "README.md"
 license = "MIT"
@@ -21,6 +21,11 @@ dev = [
   "mypy==2.4.0",
   "jsonschema==4.26.0",
 ]
+
+# For the lock files only (README.md, "Locked requirements"): with the build backend in them, the
+# installation of the pipeline itself downloads nothing that has no hash.
+[dependency-groups]
+build = ["setuptools==84.2.1"]
 
 [project.scripts]
 cantre-pipeline = "cantre_pipeline.cli:main"

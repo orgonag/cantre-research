@@ -347,6 +347,18 @@ def test_diamond_at_a_join_that_differs_by_one_microdegree_is_found_once(tmp_pat
     assert 0 < diamond.positions[0].s_start_m < 1000
 
 
+def test_diamond_at_the_end_that_the_chain_left_out_has_a_milepost(tmp_path: Path) -> None:
+    """As above, but recorded on segment b's end, whose coordinate is no vertex of the chain."""
+    fx = NrwnFixture(tmp_path)
+    fx.track("a", [P(0), LatLon(52.00000049, -105.99)])
+    fx.track("b", [LatLon(52.00000051, -105.99), P(2)])
+    fx.crossing("A", P(0), "a", mp=1.0)
+    fx.crossing("B", P(2), "b", mp=round(1.0 + 2 * STEP_MI, 2))
+    fx.junction("D", LatLon(52.00000051, -105.99), "Diamond")
+    (position,) = one(run(fx), "D").positions
+    assert position.derived_mp_start == pytest.approx(1.0 + STEP_MI, abs=0.01)
+
+
 def test_run_direction_compares_both_ends_of_the_segment() -> None:
     from cantre_pipeline.assets import _runs_along_chain
 

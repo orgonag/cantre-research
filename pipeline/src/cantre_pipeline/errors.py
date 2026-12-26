@@ -16,7 +16,8 @@ PipelineErrorCode = Literal[
 ]
 """Closed set of fatal error codes; callers branch on ``PipelineError.code``.
 
-``UNSAFE_ARCHIVE``: a zip member name is absolute or contains ``..``.
+``UNSAFE_ARCHIVE``: a zip member name is absolute or contains ``..``, or the archive holds more
+files or bytes than any package could.
 ``TRUNCATED_DOWNLOAD``: fewer bytes arrived than ``Content-Length`` promised, or the bytes are not
 a readable zip.
 ``INCOMPLETE_EXTRACTION``: the files on disk differ from the archive's file list (names, sizes or

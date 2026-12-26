@@ -13,7 +13,8 @@ It contains no NRWN data. The golden test and the Vitest contract test both read
 determinism test runs this script under two ``PYTHONHASHSEED`` values.
 
 Usage, from the repository root: ``python pipeline/scripts/make_golden.py [OUT_DIR]``. Without
-``OUT_DIR`` the committed golden directory is replaced.
+``OUT_DIR`` the committed golden directory is replaced. An ``OUT_DIR`` that already holds
+something is refused, because writing replaces the whole folder.
 """
 
 import shutil
@@ -30,6 +31,9 @@ GOLDEN_DIR = PIPELINE / "tests" / "golden" / "synthetic"
 
 def main(argv: list[str]) -> int:
     out = Path(argv[1]) if len(argv) > 1 else GOLDEN_DIR
+    if len(argv) > 1 and out.is_dir() and any(out.iterdir()):
+        print(f"{out} is not empty; name a new folder", file=sys.stderr)
+        return 2
     if out.exists():
         shutil.rmtree(out)
     result = build_golden(out)

@@ -4,9 +4,9 @@ Two modes (spec section 5):
 
 * verify (default): the SHA-256 in ``sources/<id>.json`` is authoritative. Cached bytes are
   re-hashed before use; a download that does not match is discarded and raises ``HASH_MISMATCH``.
-* record (``record=True``): the source is downloaded, its provenance is measured and
-  ``sources/<id>.json`` is rewritten. ``retrievedUtc`` is the real retrieval time and is written
-  only in this mode, never invented.
+* record (``record=True``): the source is downloaded, opened to see that it is what it should be,
+  its provenance is measured and ``sources/<id>.json`` is rewritten. ``retrievedUtc`` is the real
+  retrieval time and is written only in this mode, never invented.
 
 Raw bytes live in the cache directory (git-ignored), never in the repository.
 """
@@ -30,8 +30,10 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 from urllib.parse import unquote, urlparse
 
+from cantre_pipeline import __version__
 from cantre_pipeline.errors import PipelineError
 from cantre_pipeline.provinces import OGL_NAME, OGL_URL, SourceSpec, source_spec
+from cantre_pipeline.reader import check_tc_inventory
 
 Opener = Callable[..., Any]
 """``urllib.request.urlopen``-compatible callable; tests inject a local-server opener."""
@@ -42,8 +44,20 @@ MAX_ATTEMPTS = 5
 _BACKOFF_BASE_S = 1.0
 """Wait before retry ``n`` (1-based) is ``_BACKOFF_BASE_S * 2 ** (n - 1)`` seconds: 1, 2, 4, 8."""
 
+_RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
+"""HTTP answers that mean "busy or failing, ask again"; any other error answer is final."""
+
+MAX_DOWNLOAD_BYTES = 100_000_000
+MAX_UNPACKED_BYTES = 500_000_000
+MAX_MEMBERS = 1_000
+"""Limits for one source: many times the largest of today (8 MB, 69 MB and 43 files), so that a
+damaged or hostile reply cannot fill the disk. No hash vouches for the bytes while they arrive, nor
+at any time in record mode."""
+
 _CHUNK = 1 << 20
-_USER_AGENT = "cantre-pipeline/0.1 (research; +https://github.com/orgonag/cantre-research)"
+_USER_AGENT = (
+    f"cantre-pipeline/{__version__} (research; +https://github.com/orgonag/cantre-research)"
+)
 
 
 @dataclass(frozen=True)
@@ -137,9 +151,13 @@ def _download(
             last_modified = response.headers.get("Last-Modified")
             declared = response.headers.get("Content-Length")
             while chunk := response.read(_CHUNK):
+                size += len(chunk)
+                if size > MAX_DOWNLOAD_BYTES:
+                    raise PipelineError(
+                        "DOWNLOAD_FAILED", f"{spec.url}: more than {MAX_DOWNLOAD_BYTES} bytes"
+                    )
                 tmp.write(chunk)
                 digest.update(chunk)
-                size += len(chunk)
         if declared is not None and int(declared) != size:
             raise PipelineError(
                 "TRUNCATED_DOWNLOAD",
@@ -158,14 +176,14 @@ def _download(
 
 
 def _is_transient(exc: BaseException | None) -> bool:
-    """True for a timeout or connection failure, the only errors worth retrying.
+    """True for a timeout, a connection failure or a busy server: errors that may pass.
 
-    An :class:`~urllib.error.HTTPError` (the server answered, e.g. 404) is not transient, and
-    neither is a short body (``TRUNCATED_DOWNLOAD``): both repeat identically. A
-    :class:`~urllib.error.URLError` is transient when the error it wraps is.
+    An :class:`~urllib.error.HTTPError` (the server answered) is transient only for
+    :data:`_RETRY_STATUS`; a 404 repeats identically. A :class:`~urllib.error.URLError` is
+    transient when the error it wraps is.
     """
     if isinstance(exc, urllib.error.HTTPError):
-        return False
+        return exc.code in _RETRY_STATUS
     if isinstance(exc, urllib.error.URLError):
         return _is_transient(exc.reason if isinstance(exc.reason, BaseException) else None)
     return isinstance(exc, TimeoutError | ConnectionError)
@@ -176,20 +194,21 @@ def _download_with_retries(
 ) -> tuple[Path, str, int, str | None]:
     """Call :func:`_download` up to ``MAX_ATTEMPTS`` times, retrying only transient failures.
 
-    Waits 1, 2, 4, 8 s between attempts (``sleep`` is injected so tests do not wait). The hash
-    check happens in the caller, after this returns, so a hash mismatch is never retried. The
-    last ``DOWNLOAD_FAILED`` is re-raised once the attempts are used up, with the attempt count
-    in its message.
+    A body shorter than announced (``TRUNCATED_DOWNLOAD``) counts as transient: the connection
+    was cut. Waits 1, 2, 4, 8 s between attempts (``sleep`` is injected so tests do not wait).
+    The hash check happens in the caller, after this returns, so a hash mismatch is never
+    retried. The last error is re-raised once the attempts are used up, with the attempt count in
+    its message.
     """
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             return _download(spec, cache_dir, opener)
         except PipelineError as exc:
-            if exc.code != "DOWNLOAD_FAILED" or not _is_transient(exc.__cause__):
+            if exc.code != "TRUNCATED_DOWNLOAD" and not _is_transient(exc.__cause__):
                 raise
             if attempt == MAX_ATTEMPTS:
                 raise PipelineError(
-                    "DOWNLOAD_FAILED", f"{exc} (gave up after {MAX_ATTEMPTS} attempts)"
+                    exc.code, f"{exc} (gave up after {MAX_ATTEMPTS} attempts)"
                 ) from exc.__cause__
             sleep(_BACKOFF_BASE_S * 2 ** (attempt - 1))
     raise AssertionError("unreachable")  # pragma: no cover - the loop returns or raises
@@ -213,22 +232,40 @@ def _write_member(target: Path, data: bytes) -> None:
 def _extract(zip_path: Path, dest: Path) -> tuple[Member, ...]:
     """Extract ``zip_path`` into ``dest``; return the archive's file list from the zip stream.
 
-    All member names are validated before anything is written (zip-slip guard). The returned
+    All member names, their number and their total size are checked before anything is written.
+    Every member becomes an ordinary file, also one that the archive marks as a link. The returned
     members (name, uncompressed size, SHA-256 of the bytes read from the zip, sorted by name) come
     from the archive, not from the disk, so a short extraction cannot hide in them.
 
     Raises:
-        PipelineError: ``UNSAFE_ARCHIVE``; ``TRUNCATED_DOWNLOAD`` for an unreadable zip;
-            ``INCOMPLETE_EXTRACTION`` when a file cannot be written (the message names
-            ``CANTRE_RAW_DIR`` and the path length, the usual Windows cause).
+        PipelineError: ``UNSAFE_ARCHIVE``; ``TRUNCATED_DOWNLOAD`` for a zip that is damaged,
+            encrypted or not compressed in the usual way; ``INCOMPLETE_EXTRACTION`` when a file
+            cannot be written (the message names ``CANTRE_RAW_DIR`` and the path length, the usual
+            Windows cause).
     """
     members: list[Member] = []
     try:
         with zipfile.ZipFile(zip_path) as zf:
             infos = [i for i in zf.infolist() if not i.is_dir()]
             names = {i.filename: _check_member_name(i.filename) for i in infos}
+            # Every folder in a path counts, because an empty file can stand in hundreds of them.
+            entries = sum(names[i.filename].count("/") + 1 for i in infos)
+            unpacked = sum(i.file_size for i in infos)
+            if entries > MAX_MEMBERS or unpacked > MAX_UNPACKED_BYTES:
+                raise PipelineError(
+                    "UNSAFE_ARCHIVE",
+                    f"the archive holds {entries} files and folders and {unpacked} bytes; at most "
+                    f"{MAX_MEMBERS} and {MAX_UNPACKED_BYTES} are unpacked",
+                )
             for info in infos:
-                data = zf.read(info)
+                if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    # Older Python versions unpack the other methods without any limit.
+                    raise zipfile.BadZipFile(f"compression method {info.compress_type}")
+                # Not ZipFile.read(): it unpacks the whole stream in memory, however much more
+                # than the declared size it holds, before it cuts the result. The extra byte makes
+                # Python compare the checksum also when the declared size is 0.
+                with zf.open(info) as member:
+                    data = member.read(info.file_size + 1)
                 target = dest / names[info.filename]
                 try:
                     _write_member(target, data)
@@ -241,7 +278,7 @@ def _extract(zip_path: Path, dest: Path) -> tuple[Member, ...]:
                 members.append(
                     Member(names[info.filename], len(data), hashlib.sha256(data).hexdigest())
                 )
-    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+    except (zipfile.BadZipFile, zlib.error, EOFError, OSError, RuntimeError, ValueError) as exc:
         raise PipelineError("TRUNCATED_DOWNLOAD", f"not a readable zip: {exc!r}") from exc
     return tuple(sorted(members, key=lambda m: m.name))
 
@@ -343,7 +380,9 @@ def acquire(
     Rule: verify mode trusts only ``sources/<id>.json``; the cached copy
     ``cache_dir/<sha256>.zip|.bin`` is re-hashed before every use and the network is touched only
     when it is absent. Record mode always downloads and rewrites the source file. The directory
-    returned is ``cache_dir/<sha256>/``: the extracted package, or the single copied file.
+    returned is ``cache_dir/<sha256>/``: the extracted package, or the single copied file. In
+    verify mode a directory that already holds exactly the recorded files is used as it is, so
+    two runs can share one cache.
 
     Args:
         source_id: A province code (``"sk"``) or ``"tc-gci"``.
@@ -377,6 +416,8 @@ def acquire(
             )
         raw = cache_dir / f"{sha256}{suffix}"
         part.replace(raw)
+    if known is not None and _is_intact(spec, cache_dir / sha256, known):
+        return known, cache_dir / sha256
     extracted, members = _materialise(
         spec, raw, sha256, cache_dir, known.members if known is not None else None
     )
@@ -387,6 +428,7 @@ def acquire(
         crs_wkt: str | None = crs
         metadata_member: str | None = metadata
     else:
+        check_tc_inventory(next(extracted.iterdir()))
         version, crs_wkt, metadata_member = _file_version(spec), None, None
     rec = SourceRecord(
         sourceId=source_id,
@@ -407,6 +449,14 @@ def acquire(
     )
     write_source(sources_dir, rec)
     return rec, extracted
+
+
+def _is_intact(spec: SourceSpec, directory: Path, known: SourceRecord) -> bool:
+    """True when ``directory`` holds exactly the recorded members, or the one recorded file."""
+    found = _members_of(directory)
+    if spec.kind == "zip":
+        return bool(found) and found == known.members
+    return [m.sha256 for m in found] == [known.sha256]
 
 
 def _members_of(directory: Path) -> tuple[Member, ...]:
