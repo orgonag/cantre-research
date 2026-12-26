@@ -9,7 +9,8 @@ source details of mapped crossings and bridges.
 
 **[Open CANTRE](https://orgonag.github.io/cantre-research/)** ·
 [Quick guide](docs/QUICK-START.md) · [Data and licences](docs/DATA-LICENSES.md) ·
-[Research evidence and limits](docs/RESEARCH.md)
+[Research evidence and limits](docs/RESEARCH.md) ·
+[Report a problem](https://github.com/orgonag/cantre-research/issues/new?template=problem.yml)
 
 Built by Orgo Nag. Code is [MIT-licensed](LICENSE); data stays under each source's own
 licence. The app runs in the browser, with no account or app installation required.
@@ -32,7 +33,7 @@ licence. The app runs in the browser, with no account or app installation requir
   continues in the compact counter as you explore. **Follow me** returns to the
   blue GPS dot. Searching leaves the GPS route lock unchanged.
 - Use **Layers** to filter by railway company, see the company colour legend,
-  choose crossing/bridge layers and control the roads-and-places basemap.
+  choose crossing/bridge layers and turn the background map (**Roads and places**) on or off.
   Company labels follow the public source; filtering leaves the GPS counter and
   selected mainline unchanged. See [company display](docs/COMPANIES.md).
 - The site hosts its own snapshot of the public railway data. The browser
@@ -42,16 +43,16 @@ licence. The app runs in the browser, with no account or app installation requir
 
 ## Research status and limits
 
-See the [research log](docs/RESEARCH.md) for the map and search checks and
-[December 12 release](docs/RESEARCH.md#live-tracker-audit--2026-12-12).
+The [changelog](CHANGELOG.md) lists every release, newest first. The
+[research log](docs/RESEARCH.md) holds the checks and measurements.
 Browser checks use simulated GPS. Independent field validation, the formal
 evaluation report and the methods publication remain unfinished.
 
 Mileposts are **calculated, not surveyed**. The mainline counter is a geometric
 reference, including when the device is away from track; it does not establish which
-track a person occupies. Source coverage and calibration have gaps, and many NRWN
-features are from 2016 or earlier. Nunavut and Prince Edward Island are absent from
-the current snapshot. English and draft French are available.
+track a person occupies. Source coverage and calibration have gaps, and the NRWN track
+records are from 2012 to 2017, depending on the province. Nunavut and Prince Edward
+Island are absent from the current snapshot. English and draft French are available.
 
 Research use only. CANTRE is not for safety, operations or track access, and grants
 no authority to enter railway property. No percentage-accuracy claim is made.
@@ -61,33 +62,66 @@ no authority to enter railway property. No percentage-accuracy claim is made.
 GPS calculations happen on the device, with no stored GPS trace, analytics or
 telemetry. Everyone downloads the same national rail-data files.
 
-The OpenFreeMap basemap is **on by default**. Its tile requests disclose the displayed
+The background map from OpenFreeMap is **on by default**. Its tile requests disclose the displayed
 area and the device's internet address to the provider; when following GPS, that area
-can reveal approximate location. Turn off **Roads and places** in Layers to stop
-basemap requests. A saved off choice is respected. See [data and licences](docs/DATA-LICENSES.md).
+can reveal approximate location. Tap **Turn off roads and places** in **Layers** to stop
+these requests. A saved off choice is respected. See [data and licences](docs/DATA-LICENSES.md).
 
 The repository is public. No private reference application, railway database,
 credentials or private photographs are included.
 
-## Development
+## Run it locally
 
-See [the core package](packages/core/README.md), [the data pipeline](pipeline/README.md)
-and [the browser contract](docs/CORE-RAILHUD.md). Build the core before the frontend:
+You need Node 24, as in [`.nvmrc`](.nvmrc). `package.json` accepts 22.13 or later.
 
 ```sh
 npm ci
-npm run build -w @cantre/core
 npm run -w app build
+node app/e2e/server.mjs
 ```
 
-A local preview also needs the pipeline's public-data output. Serve compressed data
-files as opaque bytes without a `Content-Encoding: gzip` header; see the browser
-contract for the local server. There is no application server. Production deployment
-uses the manually triggered [GitHub Pages workflow](.github/workflows/deploy.yml).
+Then open <http://127.0.0.1:4179/>. It shows the built app with the small invented railway that
+the browser tests use. Search for `Alpha`, or set the browser's simulated location to
+52.1, -106.05 to see the GPS counter.
 
-The sections below preserve the earlier research history; they are not a description
-of the current implementation. Start with the package documentation and latest
-[research-log status](docs/RESEARCH.md) for the current method and release evidence.
+For the real network, first build the national data into `build/national` with the
+[data pipeline](pipeline/README.md#run-it). Then start the server with
+`CANTRE_DATA_ROOT=build/national node app/e2e/server.mjs`. `CANTRE_E2E_PORT` changes the port.
+`npm run -w app dev` serves no rail data, so the app it opens shows a data error.
+
+The public site is only files, with no application server. Its host must send the `.gz` data
+files unchanged, without a `Content-Encoding: gzip` header (see the
+[maintenance notes](docs/CORE-RAILHUD.md#maintenance-gotchas)). It is deployed by hand with the
+[GitHub Pages workflow](.github/workflows/deploy.yml), following
+[docs/RELEASING.md](docs/RELEASING.md).
+
+### Checks
+
+Run these before you commit. The browser tests use the app you built above. The browsers have to
+be installed only once. `check-docs.mjs` looks for broken links between the documents.
+
+```sh
+npm run lint
+npm run format:check
+npm run typecheck
+npm run coverage
+node scripts/check-docs.mjs
+npx playwright install chromium webkit
+npm run -w app e2e
+```
+
+WebKit draws a blank map on Linux. There, run only the other browser tests, as CI does:
+`npm run -w app e2e -- --project=desktop --project=pixel7 --project=iphone13`.
+
+CI runs those tests on the app as it is published, built for a sub-path and served there:
+
+```sh
+npm run -w app build -- --base /cantre-research/
+CANTRE_E2E_BASE=/cantre-research/ npm run -w app e2e -- --project=pixel7
+```
+
+The pipeline has [its own Python set-up](pipeline/README.md#run-it) and
+[checks](pipeline/README.md#development).
 
 ## How we work — approved method
 
@@ -113,7 +147,11 @@ movement authority, protection limit or substitute for railway rules.
 
 ## Start here
 
-- [Illustrated learning journal — October 20](docs/lessons/2026-10-20-projection/README.md): projection math, anchors and track choice.
+- [Quick guide](docs/QUICK-START.md): how to use the app.
+- [Changelog](CHANGELOG.md): what each release changed.
+- [Contributing](CONTRIBUTING.md) and [security](SECURITY.md): how to report a problem or propose a change.
+- [App behaviour](docs/CORE-RAILHUD.md): the rules for the map, the GPS counter, route choice and recovery.
+- [Releasing](docs/RELEASING.md): how a release is checked, deployed and rolled back.
 - [v1 design spec](docs/superpowers/specs/2026-10-23-cantre-v1-design.md): what CANTRE v1 will be and how it is built.
 - [Calculation core](packages/core/README.md): the built `@cantre/core` package: its API, method and limits, and the matching state machine (statuses, rules, experimental thresholds, reason codes), tested by synthetic scenario replays.
 - [Data pipeline](pipeline/README.md): the built `cantre-pipeline` (NRWN and Transport Canada to chains, anchors, intervals, tiles, manifest, audit and coverage report, and the national snapshot), its output formats and determinism guarantee.
@@ -123,14 +161,19 @@ movement authority, protection limit or substitute for railway rules.
 - [Prior-art study](docs/PRIOR-ART.md): TrackPilot lessons and limits, without copying.
 - [Additional public layers](docs/LAYERS.md): schema evidence and proposed audits.
 - [Projection math tutorial](docs/PROJECTION.md): vectors, worked examples and limits.
+- [Illustrated learning journal — October 20](docs/lessons/2026-10-20-projection/README.md): projection math, anchors and track choice.
 - [Agent instructions](AGENTS.md): scope, privacy and implementation discipline.
-- [Implementation brief](docs/IMPLEMENTATION.md): proposed architecture and contracts.
-- [Staged plan](docs/PLAN.md): deliverables and stop conditions.
+- [Implementation brief](docs/IMPLEMENTATION.md): the first proposed architecture and contracts (superseded 2026-10-23).
+- [Staged plan](docs/PLAN.md): the first deliverables and stop conditions (superseded 2026-10-23).
 - [Acceptance specification](docs/ACCEPTANCE.md): meaningful behavior tests.
 - [Data, licensing and reproducibility](docs/DATA.md): provenance and lawful inputs.
 - [Research log and decisions](docs/RESEARCH.md): evidence, gaps and decisions.
 
 ## Historical pilot calculation method
+
+The sections below preserve the earlier research history; they are not a description
+of the current implementation. Start with the package documentation and latest
+[research-log status](docs/RESEARCH.md) for the current method and release evidence.
 
 The October 16 pilot used the older reference calculation described here. The current
 independently authored core uses a GRS80 segment-local tangent plane, documented in
@@ -215,7 +258,7 @@ choices with source-supported identities and uncertainty. Let the user lock a ro
 or subdivision; never silently switch the lock. Contradictory or stale fixes produce
 a warning/unresolved state, not an automatic route change. User choice constrains
 candidates but cannot improve GPS precision. Thresholds remain to be validated.
-See the [selection contract](docs/IMPLEMENTATION.md#route-selection-and-user-control).
+See the [selection contract](docs/CORE-RAILHUD.md#live-selection-and-recovery).
 
 ## What remains unresolved
 
@@ -231,7 +274,8 @@ query used a linear equivalent, whose exact-tie order may differ from the origin
 spatial index. Full GPS/UI history and display extrapolation were not exercised.
 
 Selected public feature revisions were historical (2015). The track accuracy field
-contains `10`; its units and definition remain unverified, so it is not a 10 m
+contains `10`; its units and definition remain unverified (since verified, see
+[DATA.md](docs/DATA.md#geoaccura)), so it is not a 10 m
 accuracy claim. Asset/marker accuracy was unknown. LL-83 (NAD83 geographic) was used without
 a datum transformation beside reference coordinates. Source-derived offsets below
 0.24 m do not prove survey quality. Neither whole-network coverage nor current track

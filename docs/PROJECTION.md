@@ -47,8 +47,9 @@ It has limits over large areas, near poles and across longitude wrapping.
 The inspected original uses cos(latitude of the fix) to scale longitude differences
 for the projection fraction, interpolates longitude/latitude to obtain Q, and uses
 haversine distances for vertex lengths and residuals. This is an approximation,
-not an exact projection onto an ellipsoidal geodesic. The future core must document
-its coordinate system, datum treatment, region limits and numerical tolerances.
+not an exact projection onto an ellipsoidal geodesic. The CANTRE core documents
+its own coordinate system, datum treatment, region limits and numerical tolerances
+in [its README](../packages/core/README.md#method).
 A local coordinate approximation does not itself transform NAD83 into a GPS datum.
 
 ## From one segment to a bending track
@@ -79,5 +80,5 @@ with chords; subdividing an existing straight chord adds no missing curvature.
 Calculate the before/after-endpoint examples above, then move P around the bend.
 Explain separately: which route is plausible, where Q lies on that route, and how
 its path fraction maps to a milepost. Choosing a route does not make P more precise.
-See [selection policy](IMPLEMENTATION.md#route-selection-and-user-control) and
+See [selection policy](CORE-RAILHUD.md#live-selection-and-recovery) and
 [acceptance cases](ACCEPTANCE.md) for the ambiguity that arithmetic cannot resolve.

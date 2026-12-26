@@ -4,6 +4,8 @@
 and needs no account or installation. Use **Find subdivision or milepost** at the
 top of the map to explore. Allow location if you want to follow your own position.
 
+CANTRE needs iOS or Safari 16.4, Chrome or Edge 108, Firefox 121, or a later version.
+
 ## Explore without GPS
 
 Tap **Find subdivision or milepost** and try any of these searches. The names,
@@ -40,7 +42,8 @@ search result clears it. **Follow me** returns to a fresh GPS position.
    **Auto** starts with proximity.
    Direction of travel and recent movement can help distinguish nearby mainlines.
    A **Reference MP** can be a projection onto a farther line with mileage.
-   Check the distance and any warning. **GPS live** describes the device fix.
+   Check the distance and any warning. Tap the warning to compare the routes or to
+   see the details. **GPS live** describes the device fix.
 3. Tap the route name. **Search subdivisions** accepts names and railways, including
    names typed without accents. **Browse all** shows mainline subdivisions even
    without GPS. Check the operator and location when names repeat.
@@ -51,7 +54,8 @@ search result clears it. **Follow me** returns to a fresh GPS position.
 5. Pan the map to explore. The compact counter continues to refer to GPS, while the
    map camera moves independently. **Follow me** restores camera following.
 6. If GPS is blocked or stale, check the site's location permission and choose
-   **Retry GPS**. Wait for a fresh fix before reading again.
+   **Retry GPS**. Wait for a fresh fix before reading again. If the app says
+   **Device clock looks wrong**, set the phone's date and time to automatic.
 
 The nearest/selected-mainline reading is a geometric projection, including from
 positions away from track. It does not identify the track you occupy. GPS accuracy
@@ -64,16 +68,33 @@ result and diagnostics. Reloading clears a route lock with a notice.
 CANTRE hosts a copy of the public rail network. The first visit loads about
 14 MB of compressed rail data. The browser checks and reuses its saved copy on
 later visits. GPS updates and searches never query the original data providers.
-Choose **Menu → Data and sources** to check for a newer snapshot.
+The main screen says when newer rail data is available. CANTRE downloads it only
+after you tap **Update data** in **Menu → Data and sources**.
 
 You can search and follow as soon as CANTRE verifies the tracks. Crossing and bridge details can
-finish later. If **Asset details unavailable** appears, **Retry** requests only
-those details. Both files must pass verification before CANTRE can save an
-offline copy. Browser storage may still be unavailable.
+finish later. Both files must pass verification before CANTRE can save an
+offline copy. If the app says **Not saved for offline use yet**, the details did
+not load. It asks for them again by itself, or tap **Retry**. If newer rail data has
+replaced this data in the meantime, only **Retry** gets it, and that is a full download.
 
-If the map cannot load, milepost searches still give text results with coordinates.
+**Not saved for offline use**, without "yet", means that the browser did not keep
+the rail data or the app itself. The device may be low on space, or the browser may
+block storage, as private windows often do. **Menu → Data and sources** says which
+part is missing. To save the data again, tap **Save for offline use** there. The app
+itself is tried again while it is open.
+
+On an iPhone, use **Add to Home Screen** in Safari's share menu. Open CANTRE from there
+once with a connection, so that it saves its own copy. Safari deletes what a website has
+saved after seven days of Safari use without a visit to that site. An app on the Home
+Screen has a count of its own, which starts again each time you open it.
+
+If the map cannot load, tap **Retry**. The counter and the search work without it, and
+milepost searches give text results with coordinates.
 
 ## Updating a cached copy
+
+When the app says **A new version of the app is ready**, tap **Update**. The page
+reloads, which clears a route lock.
 
 If you see an older layout, open CANTRE online and let it finish loading. Close
 all CANTRE tabs and installed app windows, wait a few seconds and reopen the
@@ -82,26 +103,29 @@ in **Auto**, so select your subdivision again if needed.
 
 ## Layers, sources and privacy
 
-- **Layers** controls crossings, bridges and **Roads and places**.
+- **Layers** controls crossings, bridges and the background map, **Roads and places**.
 - **Layers → Railway companies** filters the map to a reported operator and shows
   its colour legend. **All companies** restores the complete display. The GPS
   counter and selected mainline keep working independently of this map filter.
   Names are those reported by the source and may be historical. Multiple reported
   operators use a separate dashed mainline style; unknown operators stay grey.
-- The OpenFreeMap background is on by default. Tile requests reveal the displayed
-  area and your internet address to its provider; following GPS can reveal your
-  approximate location. Turn off Roads and places to stop those requests. A saved
-  off choice is respected.
+- The background map comes from OpenFreeMap and is on by default. Tile requests reveal the
+  displayed area and your internet address to its provider; following GPS can reveal your
+  approximate location. Tap **Turn off roads and places** in **Layers** to stop those
+  requests. A saved off choice is respected.
 - GPS calculations happen on your device. CANTRE stores no GPS trace and has no
   analytics or telemetry. The same national rail-data files are downloaded by
   everyone, regardless of location.
 - **Menu → Data and sources** shows the installed dataset and available updates.
-  Snapshot date means the data build/retrieval date, not the age of every feature.
+  **Government data retrieved** is the day of the download, not the age of the records. An
+  update can also be the same government data, recalculated after a correction in CANTRE.
+  **Menu → About** gives the years in which the track records of each province were made
+  or last revised. They lie between 2012 and 2017.
 - An asset panel keeps published, Transport Canada and calculated mileposts
   separate. **Source record** exposes the source fields and record identity;
   missing information stays missing.
-- Previously cached app and railway data can support offline use. The basemap is
-  not cached by CANTRE, and browser cache availability varies.
+- The saved app and rail data work without a connection. The background map needs one,
+  because CANTRE does not save it.
 
 ## Limits
 

@@ -9,8 +9,9 @@ The Layers panel explains that distinction and shows the active filter.
 
 ## Source names and display aliases
 
-The national snapshot stores marks for chain operators and names for unchained
-segments. `app/src/logic/company-names.json` maps source marks and names for display
+Up to pipeline 0.1.1 the national snapshot stores marks for chain operators and names for
+unchained segments. From 0.2.0 it stores names for both.
+`app/src/logic/company-names.json` maps source marks and names for display
 only. It was checked against `OPERATORMK` and `OPERATOENA` in all eleven registered
 NRWN provincial/territorial TRACK packages, acquired with the existing SHA-256
 checks in `pipeline/sources`. The source packages are those used for national
@@ -22,6 +23,8 @@ Common audited aliases (such as CN / Canadian National and CPR / Canadian Pacifi
 share one display identity. Historical names remain historical: this feature does
 not rename Canadian Pacific records to CPKC or update acquisitions by inference.
 The source's two BNSF spellings and two QNSL spellings are retained as aliases.
+A search also finds CN and CPR by their French names, Canadien National and Canadien
+Pacifique. The source has only the English names, so the app shows those in both languages.
 
 Conflicts are deliberately not merged: the source sometimes pairs CN with West
 Coast Railway Association or Unknown, and pairs SRCL with Southern Rails Cooperative
@@ -36,8 +39,12 @@ operator. Unrecognised future names are shown as supplied.
   swatches. Some colours repeat across the national catalogue, so company names,
   the legend and the filter are always part of identification.
 - Several reported operators on one chain produce a separate dashed mainline
-  style and retain all operators. Unknown is a distinct grey entry. A source-code
-  list does not establish whether operators share the same physical track today.
+  style and retain all operators. This concerns 25 of the 1,252 chains (1,970 of 47,767 km).
+  The source gives one operator for each piece of track, and a chain joins pieces of the same
+  subdivision. So the app lists them as **Operators on this line**, not as those of the spot.
+  A source-code list does not establish whether operators share the same physical track today.
+- Unknown is a distinct grey entry. Up to pipeline 0.1.1 four chains (95 km) are unknown,
+  because their mark is `Unknown`. The names that 0.2.0 stores leave no chain unknown.
 - Crossing and bridge colours use explicit chain/subdivision associations from
   the installed dataset. They never borrow the nearest track or the phone's route.
   An asset associated with several companies appears under each relevant filter.

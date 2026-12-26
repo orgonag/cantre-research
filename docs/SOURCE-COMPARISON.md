@@ -35,7 +35,8 @@ alone do not prove better curves, and a long segment can be straight.
 
 - NRCan: selected main-track feature has geometry/attribute revisions `2015`,
   acquisition `Vector Data`, provider `Federal`, sourceID `Unknown`. Accuracy field
-  `10` remains uninterpreted until the matching schema definition/units are verified.
+  `10` remains uninterpreted until the matching schema definition/units are verified
+  (since verified, see [DATA.md](DATA.md#geoaccura)).
   Eighteen linked crossings include eight Posted numeric anchors, five numeric
   Unknown-qualified values and five missing values. Crossing geometry is `Computed`
   with unknown accuracy, so close projection residuals are not independent validation.

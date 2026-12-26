@@ -1,5 +1,10 @@
 # Implementation brief (proposal)
 
+> [!NOTE]
+> **Superseded on 2026-10-23** by [the v1 spec](superpowers/specs/2026-10-23-cantre-v1-design.md).
+> This page stays as a record. [CORE-RAILHUD.md](CORE-RAILHUD.md) has the current rules for the
+> app, including [route selection](CORE-RAILHUD.md#live-selection-and-recovery).
+
 ## Product contract
 
 A user opens a phone web page, grants location permission and sees fix age/accuracy,

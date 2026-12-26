@@ -1,5 +1,10 @@
 # Staged learning and build plan
 
+> [!NOTE]
+> **Superseded on 2026-10-23** by [the v1 spec](superpowers/specs/2026-10-23-cantre-v1-design.md)
+> and its [milestones](superpowers/plans/2026-10-23-cantre-roadmap.md). This page stays as a
+> record. Do not follow it.
+
 Each stage is a proposal, not permission to execute it autonomously. Follow
 [the learning method](LEARNING.md): agree a small step, explain and build it together,
 review the result, then pause before the next substantive implementation step.

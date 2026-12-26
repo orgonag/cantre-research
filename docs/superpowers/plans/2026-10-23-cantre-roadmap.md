@@ -1,5 +1,9 @@
 # CANTRE v1 — plan roadmap
 
+> [!NOTE]
+> **Status, 2026-12-24:** M1 to M4 are complete and live; M5 and M6 are not. The core HUD
+> follow-up at the end of this page was released in PR #14 on 2026-10-25 (Saskatchewan time).
+
 **Spec:** [2026-10-23-cantre-v1-design.md](../specs/2026-10-23-cantre-v1-design.md)
 
 The spec covers six milestones that are separate subsystems. Each milestone gets its own
