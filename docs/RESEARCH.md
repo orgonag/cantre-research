@@ -220,11 +220,11 @@ twice and then allowed. The milepost then followed the simulated positions, and 
 stayed. And on a Mac the list of railway companies was 25 pixels high in place of 44, because the
 system draws such lists itself. The app now draws this one.
 
-A review of this change found one more, in every browser. After a refusal the counter said "Location
-off" until the first usable position, although the user had allowed the location by then. With a
-phone clock more than 1 s slow there is no usable position, so it said that for good. Now any position
-ends it, and so does the browser's answer that it has none. In the WebKit view the counter then named
-the clock, and with no signal at all it said after 10 s that the location is unavailable.
+A review of this change found one more, in every browser. When the user had allowed the location again
+and tapped **Retry GPS**, the counter still said "Location off" until the first usable position. With a
+phone clock more than 1 s slow there is none, so it said that for good. Now any position ends it, and
+so does the browser's answer that it has none. In the WebKit view the counter then named the clock,
+and with no signal at all it said after about 10 s that the location is unavailable.
 
 ### Open
 

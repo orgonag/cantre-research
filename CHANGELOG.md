@@ -41,8 +41,8 @@ Map and GPS
   come back by themselves. An error in the map no longer stops the counter.
 - Zooming with two fingers or a double tap keeps following your position.
 - **Retry GPS** also works in Safari after the location was refused, and a locked route stays locked.
-  Once the location is allowed again, "Location off" goes away, also when no position comes or the
-  phone's clock is wrong.
+  If the location is allowed again by then, the tap ends "Location off", also when no position comes
+  or the phone's clock is wrong.
 - When the phone's clock is wrong, or the position is outside Canada, the counter says so in place
   of waiting.
 - On small phones, sideways and with large text, every warning, button and message stays in reach,

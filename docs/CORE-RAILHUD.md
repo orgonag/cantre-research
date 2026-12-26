@@ -213,8 +213,9 @@ answer the requests of a page that a service worker controls, so a test that doe
 `answersRequests` and runs without the worker there. Production continues to reject implausibly
 future fixes. These WebKit tests are not physical iPhone or field-GPS validation.
 
-A browser on GitHub's Macs can lose the graphics memory of its map for good. The test then fails and
-is repeated in a new browser, at most twice. A test that fails for any other reason is not repeated.
+GitHub's Mac at times takes the maps away from the browsers. A test in which this happens fails, also
+when the map comes back, and is repeated in a new browser, at most twice. A test that fails for any
+other reason is not repeated.
 
 A local national-data sample (Node 26 on a Mac, 25 fixes, no network transfer included)
 measured 1,252 chains and 64,061 assets: verified load/decode about 1.38 s, display geometry
@@ -248,11 +249,11 @@ The December 2026 update refines the earlier nearest-mainline contract below.
   So when the browser refuses a retry without asking, the app asks through a new, empty
   frame of its own page. "Location off" ends with the first position after that, also one
   whose time is wrong. It also ends when the browser finds no position, because a browser
-  looks for one only when it may. Chromium can report a timeout while its question to the
-  user is still open. So after a timeout the app first asks the browser whether the
-  location is allowed. A fresh valid reading after a backwards clock correction restarts
-  ordering without carrying direction or recent movement across the jump. The existing
-  lock survives.
+  looks for one only when it may. Chromium, which needs no frame, can report a timeout
+  while its question to the user is still open. So after a timeout of the page itself the
+  app first asks the browser whether the location is allowed. A fresh valid reading after
+  a backwards clock correction restarts ordering without carrying direction or recent
+  movement across the jump. The existing lock survives.
 - The GPS route picker uses published identities, including duplicate-name context. It
   can set a subdivision lock before GPS is available. It never creates a reading
   from a search. The nearest section of the same subdivision may change as the
