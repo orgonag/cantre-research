@@ -1,6 +1,7 @@
 /**
- * Size gate for the public site (spec section 11, M4 ruling P30). Fails the CI job when a limit
- * is broken, so a size regression is caught before it is deployed.
+ * Size gate for the public site (spec section 11). Fails the CI job when a limit is broken, so a
+ * size regression is caught before it is deployed. Whether the site is whole is another question,
+ * which check-site.mjs answers.
  *
  * Usage:
  *   node scripts/check-budget.mjs --dir SITE [--tiles TILES_DIR]
@@ -15,10 +16,12 @@
  * The four limits (all in bytes, decimal: 1 kB = 1,000 bytes, 1 MB = 1,000,000 bytes):
  *   1. App shell:  at most 300,000 bytes gzipped. The shell is every file under SITE except
  *                  SITE/data/ and the maplibre-gl library files (its chunk, its CSS and its
- *                  worker, whose names contain "maplibre-gl"), which load only when the map is
- *                  opened (ruling P30). Each file is gzipped on its own at level 9 and the sizes
- *                  are added, which is roughly what a host that compresses on the fly sends. A
- *                  host that does not compress sends more; the figure measures weight and is not
+ *                  worker, whose names contain "maplibre-gl"). The library is left out on
+ *                  purpose: the page loads it separately, so the counter does not wait for it. The
+ *                  service worker does store it with the rest of the app on the first visit, so
+ *                  its size is printed too. Each file is gzipped on its own at level 9 and the
+ *                  sizes are added, which is roughly what a host that compresses on the fly sends.
+ *                  A host that does not compress sends more; the figure measures weight and is not
  *                  a promise about any host.
  *   2. Tiles:      each at most 500,000 bytes gzipped, the pipeline's tile budget, using the
  *                  pipeline's own recorded figure (see the comment at the check).
