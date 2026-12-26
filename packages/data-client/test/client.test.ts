@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +15,13 @@ import {
   parseManifest,
   removeSnapshot,
 } from '../src/index.js';
-import type { ClientEnv, DownloadProgress, LoadedNetwork, Manifest } from '../src/index.js';
+import type {
+  ClientEnv,
+  DownloadProgress,
+  LoadedNetwork,
+  Manifest,
+  RetryDetails,
+} from '../src/index.js';
 import { install as storeInstall } from '../src/store.js';
 import { BASE, FakeCacheStorage, bundleA, bundleB, fakeFetch, flipByte, serve } from './helpers.js';
 import type { Bundle } from './helpers.js';
@@ -47,6 +54,20 @@ async function installBundle(bundle: Bundle, caches: FakeCacheStorage): Promise<
   return manifest;
 }
 
+/** Values of `trackRecordYears` that are not a range of years. */
+const BAD_YEARS: readonly unknown[] = [
+  null,
+  2014,
+  '2011-2014',
+  [2011, 2014],
+  {},
+  { oldest: 2011 },
+  { oldest: '2011', newest: '2014' },
+  { oldest: 2011.5, newest: 2014 },
+  { oldest: -1, newest: 2014 },
+  { oldest: 2014, newest: 2011 },
+];
+
 describe('parseManifest and fetchManifest', () => {
   it('reads the national manifest, with or without a trailing slash on the base', async () => {
     const a = bundleA();
@@ -61,13 +82,15 @@ describe('parseManifest and fetchManifest', () => {
     }
   });
 
-  it('asks for no cookies and no referrer', async () => {
+  it('asks for no cookies and no referrer, and checks with the host before it uses a copy', async () => {
     const f = fakeFetch(serve(bundleA()));
     await fetchManifest(BASE, { fetch: f });
     expect(f.requests[0]?.init).toMatchObject({
       method: 'GET',
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
+      // Without it the browser may answer with an old manifest and hide a data update.
+      cache: 'no-cache',
     });
   });
 
@@ -95,6 +118,9 @@ describe('parseManifest and fetchManifest', () => {
     bad({ snapshot: { ...good.snapshot, path: 'a/./x.gz' } });
     bad({ provinces: { ab: {} } });
     bad({ provinces: 4 });
+    for (const trackRecordYears of BAD_YEARS) {
+      bad({ provinces: { ab: { packageVersion: '2.0', trackRecordYears } } });
+    }
     bad({ snapshotFormat: '1' });
     bad({ snapshotFormat: 0 });
     bad({ snapshotFormat: 1.5 });
@@ -113,6 +139,20 @@ describe('parseManifest and fetchManifest', () => {
     ).toBe('v1/s.bin.gz');
   });
 
+  it('reads how old the track records of each province are, where the manifest says', () => {
+    const good = bundleA().manifest;
+    expect(parseManifest(good).trackRecordYears).toEqual({
+      ab: { oldest: 2016, newest: 2016 },
+      sk: { oldest: 2011, newest: 2014 },
+    });
+    const sk = { packageVersion: '2.0', trackRecordYears: { oldest: 2013, newest: 2015 } };
+    const some = parseManifest({ ...good, provinces: { sk, yt: { packageVersion: '1.0' } } });
+    expect(some.trackRecordYears).toEqual({ sk: { oldest: 2013, newest: 2015 } });
+    // A build from before the field existed: absent, so the app can tell that it does not know.
+    const old = parseManifest({ ...good, provinces: { yt: { packageVersion: '1.0' } } });
+    expect(old).not.toHaveProperty('trackRecordYears');
+  });
+
   it('turns a bad body or a bad answer into a typed error', async () => {
     const a = bundleA();
     const body = (text: string) =>
@@ -128,6 +168,8 @@ describe('parseManifest and fetchManifest', () => {
     );
     const down = fakeFetch(serve(a, { manifest: { status: 503 } }));
     expect((await failure(fetchManifest(BASE, { fetch: down }))).code).toBe('FETCH_FAILED');
+    const breaksOff = fakeFetch(serve(a, { manifest: { errorAfter: 50 } }));
+    expect((await failure(fetchManifest(BASE, { fetch: breaksOff }))).code).toBe('FETCH_FAILED');
     const offline = (() =>
       Promise.reject(new TypeError('Failed to fetch'))) as unknown as typeof fetch;
     expect((await failure(fetchManifest(BASE, { fetch: offline }))).code).toBe('FETCH_FAILED');
@@ -156,6 +198,11 @@ describe('downloadSnapshot', () => {
       snapshotDate: a.manifest.snapshotDate,
       bytes: a.manifest.snapshot.gzipBytes + a.manifest.assetDetails.gzipBytes,
       packageVersions: parseManifest(a.manifest).packageVersions,
+      trackRecordYears: { ab: { oldest: 2016, newest: 2016 }, sk: { oldest: 2011, newest: 2014 } },
+      sha256: {
+        snapshot: a.manifest.snapshot.sha256,
+        assetDetails: a.manifest.assetDetails.sha256,
+      },
     });
     const total = a.manifest.snapshot.gzipBytes + a.manifest.assetDetails.gzipBytes;
     expect(seen.length).toBeGreaterThan(1);
@@ -280,6 +327,30 @@ describe('downloadSnapshot', () => {
     expect(caches.stores.size).toBe(0);
   });
 
+  it('stops a body that has no end as soon as it is longer than the manifest says', async () => {
+    const b = bundleB();
+    let sent = 0;
+    const cancel = vi.fn();
+    const endless = () => {
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          sent += 1000;
+          if (sent < 1_000_000) controller.enqueue(new Uint8Array(1000));
+          else controller.error(new Error('read on and on'));
+        },
+        cancel,
+      });
+      return Promise.resolve(new Response(body));
+    };
+    const env: Partial<ClientEnv> = { fetch: endless, caches: new FakeCacheStorage() };
+    const { code } = await failure(
+      downloadSnapshot(BASE, parseManifest(b.manifest), undefined, env),
+    );
+    expect(code).toBe('FETCH_FAILED');
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(sent).toBeLessThan(b.snapshot.length + 3000);
+  });
+
   it('reads a response with no stream body in one piece', async () => {
     const b = bundleB();
     const files = serve(b);
@@ -328,7 +399,8 @@ describe('downloadSnapshot', () => {
     const b = bundleB();
     const env: Partial<ClientEnv> = { fetch: fakeFetch(serve(b)), caches };
     const err = await failure(downloadSnapshot(BASE, parseManifest(b.manifest), undefined, env));
-    expect(err.code).toBe('FETCH_FAILED');
+    // Not FETCH_FAILED: the download was fine, and trying it again would cost the same 14 MB.
+    expect(err.code).toBe('STORAGE_FAILED');
     expect(err.message).toContain('store');
     expect([...caches.stores.keys()]).toEqual([cacheName(a.datasetVersion)]);
     expect((await installedSnapshot({ caches }))?.datasetVersion).toBe(a.datasetVersion);
@@ -356,19 +428,22 @@ describe('downloadSnapshot', () => {
     expect((await loadNetwork({ caches })).datasetVersion).toBe(a.manifest.datasetVersion);
   });
 
-  it('re-installing the same version repairs a damaged install instead of skipping it', async () => {
-    const caches = new FakeCacheStorage();
-    const a = bundleA();
-    const m = await installBundle(a, caches);
-    const stored = caches.stores.get(cacheName(m.datasetVersion));
-    const snap = [...(stored?.entries() ?? [])].find(([k]) => k.endsWith('snapshot.bin.gz'));
-    flipByte(snap?.[1].bytes ?? new Uint8Array());
-    expect((await failure(loadNetwork({ caches }))).code).toBe('HASH_MISMATCH');
-    const f = fakeFetch(serve(a));
-    await downloadSnapshot(BASE, m, undefined, { fetch: f, caches });
-    expect(f.requests.length).toBe(2); // downloaded again
-    expect((await loadNetwork({ caches })).datasetVersion).toBe(m.datasetVersion);
-  });
+  it.each(['snapshot.bin.gz', 'asset-details.json.gz'])(
+    're-installing the same version repairs a damaged %s instead of skipping it',
+    async (file) => {
+      const caches = new FakeCacheStorage();
+      const a = bundleA();
+      const m = await installBundle(a, caches);
+      const stored = caches.stores.get(cacheName(m.datasetVersion));
+      const hit = [...(stored?.entries() ?? [])].find(([k]) => k.endsWith(file));
+      flipByte(hit?.[1].bytes ?? new Uint8Array());
+      expect((await failure(loadNetwork({ caches }))).code).toBe('HASH_MISMATCH');
+      const f = fakeFetch(serve(a));
+      await downloadSnapshot(BASE, m, undefined, { fetch: f, caches });
+      expect(f.requests.length).toBe(2); // downloaded again
+      expect((await loadNetwork({ caches })).datasetVersion).toBe(m.datasetVersion);
+    },
+  );
 
   it('a different build under the same version overwrites it, and a failure then leaves nothing half-installed', async () => {
     const caches = new FakeCacheStorage();
@@ -383,7 +458,7 @@ describe('downloadSnapshot', () => {
     const env: Partial<ClientEnv> = { fetch: fakeFetch(serve(later)), caches };
     expect(
       (await failure(downloadSnapshot(BASE, parseManifest(later.manifest), undefined, env))).code,
-    ).toBe('FETCH_FAILED');
+    ).toBe('STORAGE_FAILED');
     expect(await installedSnapshot({ caches })).toBeNull(); // no manifest: not installed, never decoded
     expect((await failure(loadNetwork({ caches }))).code).toBe('NOT_INSTALLED');
   });
@@ -407,12 +482,14 @@ describe('downloadSnapshot', () => {
         b.manifest.datasetVersion,
       ],
       ['another build', b.snapshot, b.assetDetails, 'some-other-build'],
-      [
-        'details not JSON',
-        b.snapshot,
-        new Uint8Array(gzipSync(new TextEncoder().encode('{'))),
-        b.manifest.datasetVersion,
-      ],
+      ...['{', 'null', '{"x":null}', '{"x":{"layer":"l"}}', '{"x":{"layer":"l","attrs":null}}'].map(
+        (details): [string, Uint8Array, Uint8Array, string] => [
+          `details ${details}`,
+          b.snapshot,
+          new Uint8Array(gzipSync(new TextEncoder().encode(details))),
+          b.manifest.datasetVersion,
+        ],
+      ),
     ];
     for (const [what, snapshot, details, datasetVersion] of cases) {
       const manifest = {
@@ -464,8 +541,8 @@ describe('downloadSnapshot', () => {
     const env: Partial<ClientEnv> = { fetch: fakeFetch(serve(a)), caches: undefined };
     expect(
       (await failure(downloadSnapshot(BASE, parseManifest(a.manifest), undefined, env))).code,
-    ).toBe('FETCH_FAILED');
-    expect((await failure(loadNetwork(env))).code).toBe('FETCH_FAILED');
+    ).toBe('STORAGE_FAILED');
+    expect((await failure(loadNetwork(env))).code).toBe('STORAGE_FAILED');
     expect(await installedSnapshot(env)).toBeNull();
     await removeSnapshot(env); // nothing to do, no error
   });
@@ -501,26 +578,67 @@ describe('installedSnapshot and removeSnapshot', () => {
     expect(await installedSnapshot({ caches })).toBeNull();
   });
 
-  it('prefers the later snapshot date when two complete versions are present', async () => {
+  it('is null when one of the three files is missing, or the cache has another name', async () => {
     const caches = new FakeCacheStorage();
+    const { datasetVersion } = await installBundle(bundleA(), caches);
+    const files = caches.stores.get(cacheName(datasetVersion));
+    if (!files) throw new Error('nothing was installed');
+    const found = (name: string, kept: typeof files) => {
+      const copy = new FakeCacheStorage();
+      copy.stores.set(name, kept);
+      return installedSnapshot({ caches: copy });
+    };
+    expect(files.size).toBe(3);
+    expect((await found(cacheName(datasetVersion), files))?.datasetVersion).toBe(datasetVersion);
+    for (const missing of files.keys()) {
+      const rest = new Map([...files].filter(([key]) => key !== missing));
+      expect(await found(cacheName(datasetVersion), rest), missing).toBeNull();
+    }
+    expect(await found(cacheName('another-build'), files)).toBeNull();
+  });
+
+  it('uses the version installed last when the one before it could not be deleted', async () => {
     const a = bundleA(); // 2026-01-02
-    const b = bundleB(); // 2026-12-31, the later one
-    await installBundle(b, caches);
-    // put A beside B by hand, as after a crash between "store new" and "delete old"
-    const stash = new FakeCacheStorage();
-    await installBundle(a, stash);
-    caches.adopt(stash);
-    expect(caches.stores.size).toBe(2);
-    expect((await installedSnapshot({ caches }))?.datasetVersion).toBe(b.manifest.datasetVersion);
-    // same date, later version string wins (stored directly: the files are A's, so they would
-    // not decode under these made-up versions, and only the store's choice is under test here)
-    const sameDay = new FakeCacheStorage();
+    const b = bundleB(); // 2026-12-31
+    // Both ways round: a release can also go back to an earlier build.
+    for (const [before, after] of [
+      [a, b],
+      [b, a],
+    ] as const) {
+      const caches = new FakeCacheStorage();
+      await installBundle(before, caches);
+      caches.deleteFails = true;
+      await installBundle(after, caches); // the update itself has worked, so it reports no error
+      expect(caches.stores.size).toBe(2);
+      const wanted = after.manifest.datasetVersion;
+      expect((await installedSnapshot({ caches }))?.datasetVersion).toBe(wanted);
+      expect((await loadNetwork({ caches })).datasetVersion).toBe(wanted);
+    }
+  });
+
+  it('never goes back to a copy that an update has replaced and the browser would not delete', async () => {
+    const a = bundleA();
+    const b = bundleB();
+    const caches = new FakeCacheStorage();
+    caches.deleteFails = true;
+    // The releases go back and forth between two builds, and the copies of both stay.
+    for (const bundle of [a, b, a, b]) {
+      await installBundle(bundle, caches);
+      expect((await loadNetwork({ caches })).datasetVersion).toBe(bundle.manifest.datasetVersion);
+    }
+  });
+
+  it('two builds of the same day do not depend on how their names sort', async () => {
+    const a = bundleA();
+    // The files are A's, so they would not decode under these made-up versions. Only the store's
+    // choice is under test here.
     const files = { snapshotGz: a.snapshot, assetDetailsGz: a.assetDetails };
-    await storeInstall(sameDay, parseManifest({ ...a.manifest, datasetVersion: 'v-1' }), files);
-    const other = new FakeCacheStorage();
-    await storeInstall(other, parseManifest({ ...a.manifest, datasetVersion: 'v-2' }), files);
-    sameDay.adopt(other);
-    expect((await installedSnapshot({ caches: sameDay }))?.datasetVersion).toBe('v-2');
+    const caches = new FakeCacheStorage();
+    caches.deleteFails = true;
+    for (const datasetVersion of ['nrwn-c4+cantre.0.1.1', 'nrwn-41+cantre.0.2.0']) {
+      await storeInstall(caches, parseManifest({ ...a.manifest, datasetVersion }), files);
+      expect((await installedSnapshot({ caches }))?.datasetVersion).toBe(datasetVersion);
+    }
   });
 
   it('removes every cantre cache and nothing else', async () => {
@@ -541,6 +659,7 @@ describe('loadNetwork', () => {
     const loaded = await loadNetwork({ caches });
     expect(loaded.datasetVersion).toBe(a.manifest.datasetVersion);
     expect(loaded.net.datasetVersion).toBe(a.manifest.datasetVersion);
+    expect(loaded.build).toBe(a.manifest.snapshot.sha256);
     expect(loaded.snapshotDate).toBe(a.manifest.snapshotDate);
     expect(loaded.attribution).toContain('Open Government Licence');
     expect(loaded.net.chains.length).toBeGreaterThan(10);
@@ -709,7 +828,7 @@ describe('error reporting', () => {
     const env: Partial<ClientEnv> = { fetch: fakeFetch(serve(b)), caches };
     expect(
       (await failure(downloadSnapshot(BASE, parseManifest(b.manifest), undefined, env))).code,
-    ).toBe('FETCH_FAILED');
+    ).toBe('STORAGE_FAILED');
   });
 
   it('turns an asset-details file that is not gzip into INVALID_SNAPSHOT', async () => {
@@ -769,6 +888,35 @@ describe('automatic browser startup', () => {
     expect(progress).toEqual([]);
   });
 
+  it('refuses a snapshot format it cannot decode before downloading it', async () => {
+    const a = bundleA();
+    const newer = { ...a, manifest: { ...a.manifest, snapshotFormat: 2 } };
+    const fetch = fakeFetch(serve(newer));
+    const err = await failure(ensureNetwork(BASE, { fetch, caches: new FakeCacheStorage() }));
+    expect(err.code).toBe('UNSUPPORTED_FORMAT');
+    expect(fetch.requests.map((r) => r.url)).toEqual([`${BASE}manifest.json`]);
+  });
+
+  // Safari before 16.4 cannot decompress the files. That is no fault of the data or the connection.
+  it('tells an old browser before it downloads the data', async () => {
+    vi.stubGlobal('DecompressionStream', undefined);
+    try {
+      const a = bundleA();
+      const fetch = fakeFetch(serve(a));
+      const caches = new FakeCacheStorage();
+      const start = await failure(ensureNetwork(BASE, { fetch, caches }));
+      expect(start.code).toBe('UNSUPPORTED_BROWSER');
+      expect(fetch.requests.map((r) => r.url)).toEqual([`${BASE}manifest.json`]);
+
+      const manifest = parseManifest(a.manifest);
+      const update = await failure(downloadSnapshot(BASE, manifest, undefined, { fetch, caches }));
+      expect(update.code).toBe('UNSUPPORTED_BROWSER');
+      expect(fetch.requests).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('never exposes damaged or mismatched tracks to the early callback', async () => {
     const damaged = bundleA();
     flipByte(damaged.snapshot);
@@ -816,7 +964,7 @@ describe('automatic browser startup', () => {
     const fetch = fakeFetch(files);
     const caches = new FakeCacheStorage();
     const onTracks = vi.fn<(early: LoadedNetwork) => void>();
-    const onDetailsFailed = vi.fn<(retry: () => Promise<LoadedNetwork>) => void>();
+    const onDetailsFailed = vi.fn<(retry: RetryDetails) => void>();
     const progress: DownloadProgress[] = [];
     await expect(
       ensureNetwork(
@@ -835,19 +983,183 @@ describe('automatic browser startup', () => {
     const damaged = a.assetDetails.slice();
     flipByte(damaged);
     files[detailsUrl] = { body: damaged };
-    await expect(retry()).rejects.toMatchObject({ code: 'HASH_MISMATCH' });
+    await expect(retry(true)).rejects.toMatchObject({ code: 'HASH_MISMATCH' });
     expect(caches.puts).toBe(0);
     files[detailsUrl] = { body: a.assetDetails };
-    const loaded = await retry();
+    const loaded = await retry(true);
     expect(onDetailsFailed).toHaveBeenCalledTimes(1);
     expect(onTracks).toHaveBeenCalledTimes(1);
     expect(loaded.net).toBe(onTracks.mock.calls[0]?.[0].net);
     expect(loaded.installed?.datasetVersion).toBe(a.manifest.datasetVersion);
     expect((await loadNetwork({ caches })).details).toEqual(loaded.details);
-    expect(fetch.requests.slice(3).map((r) => r.url)).toEqual([detailsUrl, detailsUrl]);
+    // The failed retry also looked whether a newer build had replaced this one. It had not.
+    expect(fetch.requests.slice(3).map((r) => r.url)).toEqual([
+      detailsUrl,
+      `${BASE}manifest.json`,
+      detailsUrl,
+    ]);
     const total = a.snapshot.length + a.assetDetails.length;
     expect(progress.at(-1)?.receivedBytes).toBe(total);
     expect(progress.every((p) => p.receivedBytes <= total)).toBe(true);
+  });
+
+  it('after a new release, loads the build that replaced this one only when asked to', async () => {
+    const a = bundleA();
+    const files = serve(a, { assetDetails: { status: 503 } });
+    const caches = new FakeCacheStorage();
+    const onTracks = vi.fn<(early: LoadedNetwork) => void>();
+    const onDetailsFailed = vi.fn<(retry: RetryDetails) => void>();
+    const fetch = fakeFetch(files);
+    await failure(ensureNetwork(BASE, { fetch, caches }, { onTracks, onDetailsFailed }));
+    const retry = onDetailsFailed.mock.calls[0]?.[0];
+    if (!retry) throw new Error('missing details retry');
+
+    // As on the live site: each build has a folder of its own, and a release removes the old one.
+    const b = bundleB();
+    b.manifest.snapshot.path = 'next/snapshot.bin.gz';
+    b.manifest.assetDetails.path = 'next/asset-details.json.gz';
+    for (const url of Object.keys(files)) files[url] = { body: new Uint8Array(), status: 404 };
+    Object.assign(files, serve(b));
+
+    // By itself a retry asks for the small file only. The whole new build is a large download.
+    const before = fetch.requests.length;
+    expect((await failure(retry())).code).toBe('FETCH_FAILED');
+    expect(fetch.requests.slice(before).map((r) => r.url)).toEqual([
+      BASE + a.manifest.assetDetails.path,
+    ]);
+    expect(onTracks).toHaveBeenCalledTimes(1);
+
+    const loaded = await retry(true);
+    expect(loaded.datasetVersion).toBe(b.manifest.datasetVersion);
+    expect(onTracks).toHaveBeenCalledTimes(2);
+    expect((await installedSnapshot({ caches }))?.datasetVersion).toBe(b.manifest.datasetVersion);
+  });
+
+  it('a retry that cannot ask for a newer build reports its own failure, and can be repeated', async () => {
+    const a = bundleA();
+    flipByte(a.assetDetails);
+    const files = serve(a);
+    const onDetailsFailed = vi.fn<(retry: RetryDetails) => void>();
+    const env = { fetch: fakeFetch(files), caches: new FakeCacheStorage() };
+    await failure(ensureNetwork(BASE, env, { onTracks: vi.fn(), onDetailsFailed }));
+    const retry = onDetailsFailed.mock.calls[0]?.[0];
+    if (!retry) throw new Error('missing details retry');
+
+    files[`${BASE}manifest.json`] = { body: new Uint8Array(), status: 503 };
+    expect((await failure(retry(true))).code).toBe('HASH_MISMATCH');
+    Object.assign(files, serve(bundleA()));
+    expect((await retry(true)).installed).not.toBeNull();
+  });
+
+  it('gives up a retry at once when told to, and it can be repeated', async () => {
+    const a = bundleA();
+    const files = serve(a, { assetDetails: { status: 503 } });
+    const server = fakeFetch(files);
+    let silent = false;
+    const fetch: typeof globalThis.fetch = (url, options) =>
+      silent
+        ? new Promise((_resolve, reject) => {
+            const stop = (): void => {
+              reject(new Error('aborted'));
+            };
+            if (options?.signal?.aborted) stop();
+            options?.signal?.addEventListener('abort', stop);
+          })
+        : server(url, options);
+    const onDetailsFailed = vi.fn<(retry: RetryDetails) => void>();
+    const caches = new FakeCacheStorage();
+    await failure(ensureNetwork(BASE, { fetch, caches }, { onTracks: vi.fn(), onDetailsFailed }));
+    const retry = onDetailsFailed.mock.calls[0]?.[0];
+    if (!retry) throw new Error('missing details retry');
+
+    vi.useFakeTimers(); // no time passes here, so nothing below ends because it has stalled
+    silent = true;
+    const stop = new AbortController();
+    const running = failure(retry(false, stop.signal));
+    stop.abort();
+    expect(await running).toEqual({ code: 'FETCH_FAILED', message: 'the download was stopped' });
+    // Nor does it go on to ask for a newer build.
+    expect((await failure(retry(true, stop.signal))).code).toBe('FETCH_FAILED');
+    expect(caches.puts).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+
+    silent = false;
+    Object.assign(files, serve(a));
+    const other = new AbortController();
+    expect((await retry(false, other.signal)).installed).not.toBeNull();
+  });
+
+  it('tells a stored copy that cannot be used from no stored copy', async () => {
+    const offline = fakeFetch({});
+    const rejected = async (caches: FakeCacheStorage): Promise<unknown[]> => {
+      const onStoredRejected = vi.fn<(code: string) => void>();
+      const err = await failure(
+        ensureNetwork(BASE, { fetch: offline, caches }, { onStoredRejected }),
+      );
+      expect(err.code).toBe('FETCH_FAILED');
+      return onStoredRejected.mock.calls.flat();
+    };
+    expect(await rejected(new FakeCacheStorage())).toEqual([]);
+
+    const damaged = new FakeCacheStorage();
+    await installBundle(bundleA(), damaged);
+    for (const entry of [...damaged.stores.values()].flatMap((store) => [...store.values()])) {
+      if (entry.type === 'application/gzip') flipByte(entry.bytes);
+    }
+    expect(await rejected(damaged)).toEqual(['HASH_MISMATCH']);
+
+    const a = bundleA();
+    const otherFormat = new FakeCacheStorage();
+    await storeInstall(otherFormat, parseManifest({ ...a.manifest, snapshotFormat: 2 }), {
+      snapshotGz: a.snapshot,
+      assetDetailsGz: a.assetDetails,
+    });
+    expect(await rejected(otherFormat)).toEqual(['UNSUPPORTED_FORMAT']);
+  });
+
+  /**
+   * A release rule (docs/RELEASING.md). The app updates itself in the background, and its next
+   * start may be out of coverage, with only the data that the previous release saved. So a release
+   * that raises SNAPSHOT_FORMAT_VERSION, or adds a field the manifest must have, has to go on
+   * reading what the release before it saved. `fixtures/format-1` is such a copy, never
+   * regenerated: replace it with one in the new format only when a release that reads both has
+   * been out long enough for phones to have moved to it.
+   */
+  it('opens the data that the previous release saved, with no connection', async () => {
+    const at = new URL('./fixtures/format-1/', import.meta.url);
+    const read = (name: string) => new Uint8Array(readFileSync(new URL(name, at)));
+    const caches = new FakeCacheStorage();
+    const manifest = parseManifest(JSON.parse(readFileSync(new URL('manifest.json', at), 'utf8')));
+    await storeInstall(caches, manifest, {
+      snapshotGz: read('snapshot.bin.gz'),
+      assetDetailsGz: read('asset-details.json.gz'),
+    });
+    const loaded = await ensureNetwork(BASE, { fetch: fakeFetch({}), caches });
+    expect(loaded.datasetVersion).toBe('nrwn-national-4ecefe56+cantre.0.1.1');
+    expect(loaded.net.chains.length).toBeGreaterThan(0);
+    // That release did not record how old the track records are.
+    expect(loaded.installed).not.toHaveProperty('trackRecordYears');
+  });
+
+  it('opens saved data whose record years it cannot read, with no connection', async () => {
+    const a = bundleA();
+    for (const trackRecordYears of BAD_YEARS) {
+      const caches = new FakeCacheStorage();
+      const manifest = await installBundle(a, caches);
+      const cache = await caches.open(cacheName(manifest.datasetVersion));
+      const stored = {
+        ...a.manifest,
+        provinces: {
+          ab: { packageVersion: '2.0', trackRecordYears },
+          sk: { packageVersion: '2.0', trackRecordYears: { oldest: 2013, newest: 2015 } },
+        },
+      };
+      await cache.put('https://cantre.invalid/data/manifest.json', Response.json(stored));
+      const loaded = await ensureNetwork(BASE, { fetch: fakeFetch({}), caches });
+      expect(loaded.installed?.packageVersions).toEqual({ ab: '2.0', sk: '2.0' });
+      expect(loaded.installed?.trackRecordYears).toEqual({ sk: { oldest: 2013, newest: 2015 } });
+    }
   });
 
   it('abandons a stalled manifest request so the app can offer Retry', async () => {
@@ -946,6 +1258,23 @@ describe('automatic browser startup', () => {
       expect(loaded.net.chains.length).toBeGreaterThan(0);
       expect(loaded.installed).toBeNull();
       expect(f.requests).toHaveLength(3);
+    }
+  });
+  it('works online in a browser that forbids even looking at cache storage', async () => {
+    vi.stubGlobal('fetch', fakeFetch(serve(bundleA())));
+    Object.defineProperty(globalThis, 'caches', {
+      configurable: true,
+      get: () => {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      },
+    });
+    try {
+      const loaded = await ensureNetwork(BASE);
+      expect(loaded.net.chains.length).toBeGreaterThan(0);
+      expect(loaded.installed).toBeNull();
+    } finally {
+      Reflect.deleteProperty(globalThis, 'caches');
+      vi.unstubAllGlobals();
     }
   });
   it('still refuses tampered bytes when running without storage', async () => {
