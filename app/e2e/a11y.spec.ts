@@ -307,6 +307,8 @@ async function paleRoads(page: Page, traffic: { basemapConsented: boolean }): Pr
 }
 
 test.describe('what a user has to see', () => {
+  test.use({ answersRequests: true });
+
   test('the keyboard focus shows on the map and on its zoom buttons', async ({
     page,
     context,
@@ -377,6 +379,19 @@ test.describe('what a user has to see', () => {
       document.documentElement.style.fontSize = '200%';
     });
     expect(await height()).toBeGreaterThanOrEqual(80);
+  });
+
+  test('the company list keeps an arrow, also in high-contrast mode', async ({ page }) => {
+    await openApp(page);
+    await expect(page.locator('.hud-route')).toBeEnabled();
+    await page.getByRole('button', { name: /^Layers/ }).click();
+    const list = page.getByRole('combobox');
+    // The page draws the arrow itself, but not where the browser would leave it out.
+    await expect(list).toHaveCSS('appearance', 'none');
+    await expect(list).toHaveCSS('background-image', /gradient/);
+    if (/iphone|safari/.test(test.info().project.name)) return; // Safari has no forced colours
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(list).toHaveCSS('appearance', 'auto');
   });
 
   for (const colorScheme of ['light', 'dark'] as const) {

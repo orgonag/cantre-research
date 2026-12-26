@@ -8,6 +8,8 @@ import { BASEMAP_HOST, PLACES, closeSheet, expect, moveTo, openApp, test } from 
  * another one, and the position dot in the middle of the map stays free.
  */
 
+test.use({ answersRequests: true });
+
 type Size = readonly [width: number, height: number];
 /** Phones, with the space that the browser's own bars leave. */
 const UPRIGHT: readonly Size[] = [
@@ -42,6 +44,17 @@ const ZOOMED: readonly Size[] = [
   [206, 366],
 ];
 
+/** The height of the map's picture, when it is not that of its frame. It is late by 50 ms at most,
+ *  except while the browser has taken the page's graphics memory away: then it keeps its height. */
+const wrongPicture = (page: Page): Promise<string | null> =>
+  page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.map__canvas canvas');
+    const frame = canvas?.closest('.map__canvas');
+    if (!canvas || !frame || canvas.getContext('webgl2')?.isContextLost()) return null;
+    if (canvas.clientHeight === frame.clientHeight) return null;
+    return `${String(canvas.clientHeight)} px in a frame of ${String(frame.clientHeight)} px`;
+  });
+
 /** Use this window and this text size (percent of the browser's default), and let it settle.
  *  With a new fix: the mocked one keeps its time, and the reading goes after 15 s. `null` sends
  *  none. */
@@ -58,6 +71,7 @@ async function resize(
     for (let frame = 0; frame < 3; frame += 1)
       await new Promise((resolve) => requestAnimationFrame(resolve));
   }, text);
+  await expect.poll(() => wrongPicture(page), 'the picture of the map').toBeNull();
 }
 
 /** How much of each of these parts of the card can be seen, 0 to 1: of its height or its width,
@@ -165,15 +179,17 @@ const unreachable = (page: Page): Promise<string[]> =>
 
 /** Parts that hold more than they show and that a finger cannot scroll. The hidden texts count
  *  too: for a screen reader the browser would scroll the whole app, and nobody could scroll it
- *  back. */
+ *  back. A map without graphics memory does not count (`wrongPicture`). */
 const cutOff = (page: Page): Promise<string[]> =>
-  page.evaluate(() =>
-    [...document.querySelectorAll('body, body *')]
-      .filter((part) => part.checkVisibility({ visibilityProperty: true }))
+  page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.map__canvas canvas');
+    const still = canvas?.getContext('webgl2')?.isContextLost() && canvas.closest('.map__canvas');
+    return [...document.querySelectorAll('body, body *')]
+      .filter((part) => part !== still && part.checkVisibility({ visibilityProperty: true }))
       .filter((part) => part.clientHeight > 1 && part.scrollHeight > part.clientHeight + 1)
       .filter((part) => ['hidden', 'clip'].includes(getComputedStyle(part).overflowY))
-      .map((part) => `${part.className} cuts off ${String(part.scrollHeight - part.clientHeight)}`),
-  );
+      .map((part) => `${part.className} cuts off ${String(part.scrollHeight - part.clientHeight)}`);
+  });
 
 /** Zoom buttons that something touches or that are too low for a finger, and zoom buttons that are
  *  missing although there is room for them. */
@@ -393,7 +409,7 @@ for (const lang of ['en', 'fr'] as const) {
 
 test.describe('a part of the map that could not be loaded', () => {
   // Without the service worker the map's files come over the network, as on a first visit.
-  test.use({ serviceWorkers: 'block' });
+  test.use({ serviceWorkers: 'block', answersRequests: false });
 
   for (const [what, files] of [
     ['the map', /\/maplibre-gl-[\w-]+\.(m?js|css)$/],

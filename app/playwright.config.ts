@@ -41,7 +41,8 @@ export default defineConfig({
   // Two workers on the CI runner (small); on a developer machine Playwright picks the count.
   ...(process.env['CI'] === undefined ? {} : { workers: 2 }),
   reporter: [['list']],
-  timeout: 60_000,
+  // The slowest test measures the layout in many windows. As an iPhone it took 44 s on GitHub's Linux.
+  timeout: 120_000,
   expect: { timeout: 10_000 },
   use: {
     baseURL: SITE,

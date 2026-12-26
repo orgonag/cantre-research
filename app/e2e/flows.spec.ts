@@ -635,6 +635,8 @@ test.describe('find a location, language, units', () => {
 });
 
 test.describe('data updates', () => {
+  test.use({ answersRequests: true });
+
   const nextManifest = readFileSync(
     new URL('./fixtures/next-manifest.json', import.meta.url),
     'utf8',
@@ -826,6 +828,8 @@ test.describe('data updates', () => {
 });
 
 test.describe('the map and the basemap consent', () => {
+  test.use({ answersRequests: true });
+
   test('with the basemap off the map draws the tracks and asks nothing of the basemap host; a tap says it is not GPS', async ({
     page,
     context,
@@ -937,6 +941,8 @@ test.describe('uncaught events', () => {
 });
 
 test.describe('the map with the basemap consent already stored', () => {
+  test.use({ answersRequests: true });
+
   test('a return visit opens the map on the basemap and still draws the tracks', async ({
     page,
     context,

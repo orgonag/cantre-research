@@ -1611,10 +1611,28 @@ progress {
     outline-offset: -5px;
   }
 }
+/* Safari on a Mac draws a menu of its own and ignores the height and the border that the page asks
+   for. So the page draws this list, with two triangles that make up the arrow. */
 .company-layers select {
   width: 100%;
   max-width: 100%;
   margin-block: 6px;
+  padding-inline-end: 2.25rem;
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentcolor 50%),
+    linear-gradient(315deg, transparent 50%, currentcolor 50%);
+  background-position:
+    right 1.15rem center,
+    right 0.75rem center;
+  background-size: 0.4rem 0.4rem;
+  background-repeat: no-repeat;
+}
+/* This mode removes the triangles. The browser's own arrow stays. */
+@media (forced-colors: active) {
+  .company-layers select {
+    appearance: auto;
+  }
 }
 .company-legend ul {
   max-height: 28dvh;

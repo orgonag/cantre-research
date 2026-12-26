@@ -78,10 +78,33 @@ function toFix(position: GeoPositionLike): Fix {
   };
 }
 
+/** Nobody answers the browser's question within this time (ms): a faster refusal came unasked. */
+const UNASKED_MS = 500;
+
+/** Whether the page's own `navigator.geolocation` has been refused since the app started. */
+let pageRefused = false;
+
+/** What asks in place of the page from then on, until it is refused as well (`newFrame`). */
+let frame: HTMLIFrameElement | undefined;
+
+/**
+ * A new, empty and hidden frame, for its `navigator.geolocation`. Safari's engine keeps a refusal
+ * for as long as the refused object lives. It then refuses every request of the page at once, also
+ * after the user has allowed the location, and asks again only for a new object. A reload would
+ * give one too, but it clears the route lock (D6).
+ */
+function newFrame(): HTMLIFrameElement {
+  const created = document.createElement('iframe');
+  created.hidden = true;
+  document.body.append(created);
+  return created;
+}
+
 /**
  * Start watching the device position and feed the matcher.
  * Pass undefined for the browser device, null for an unavailable device. A retry
  * inherits the session's permission until the new watch actually gets a position.
+ * When the browser refuses a retry without asking the user, a frame asks instead (`newFrame`).
  *
  * - A position becomes `{ type: 'fix', fix }`.
  * - `PERMISSION_DENIED` becomes `permission: denied`; the first position after a denial is
@@ -115,31 +138,51 @@ export function watchFixes(
     }
     onEvent({ type: 'fix', fix: toFix(position) });
   };
+  let device: GeoLike | null | undefined;
+  let watchId: number | undefined;
+  let askedMs = 0;
+  let throughFrame = false;
   const failure = ({ code }: GeoErrorLike): void => {
     if (stopped) return;
-    if (code === PERMISSION_DENIED) {
-      denied = true;
-      onEvent({ type: 'permission', state: 'denied' });
+    if (code !== PERMISSION_DENIED) {
+      onEvent({ type: 'locationError', code: code === TIMEOUT ? 'TIMEOUT' : 'UNAVAILABLE' });
       return;
     }
-    onEvent({ type: 'locationError', code: code === TIMEOUT ? 'TIMEOUT' : 'UNAVAILABLE' });
+    if (throughFrame) {
+      frame?.remove();
+      frame = undefined;
+    } else if (geo === undefined) {
+      if (pageRefused && nowMs() - askedMs < UNASKED_MS) {
+        throughFrame = true;
+        const { contentWindow } = (frame ??= newFrame());
+        watch(() => contentWindow?.navigator.geolocation);
+        return;
+      }
+      pageRefused = true;
+    }
+    denied = true;
+    onEvent({ type: 'permission', state: 'denied' });
   };
 
   // Either reading the site API or registering the watch can fail synchronously.
   // Keep the map and manual lookup available even when location is blocked.
-  let device: GeoLike | null | undefined;
-  let watchId: number | undefined;
-  try {
-    device = geo === undefined ? navigator.geolocation : geo;
-    if (device) watchId = device.watchPosition(success, failure, WATCH_OPTIONS);
-    else onEvent({ type: 'locationError', code: 'UNAVAILABLE' });
-  } catch (error) {
-    if (error instanceof Error && ['SecurityError', 'NotAllowedError'].includes(error.name)) {
-      onEvent({ type: 'permission', state: 'denied' });
-    } else {
-      onEvent({ type: 'locationError', code: 'UNAVAILABLE' });
+  const watch = (read: () => GeoLike | null | undefined): void => {
+    try {
+      device = read();
+      askedMs = nowMs();
+      if (device) watchId = device.watchPosition(success, failure, WATCH_OPTIONS);
+      else onEvent({ type: 'locationError', code: 'UNAVAILABLE' });
+    } catch (error) {
+      // By its name alone: an error from a frame is no instance of this page's own Error.
+      const name = (error as Partial<Error> | undefined)?.name ?? '';
+      if (['SecurityError', 'NotAllowedError'].includes(name)) {
+        onEvent({ type: 'permission', state: 'denied' });
+      } else {
+        onEvent({ type: 'locationError', code: 'UNAVAILABLE' });
+      }
     }
-  }
+  };
+  watch(() => (geo === undefined ? navigator.geolocation : geo));
 
   const stop = (): void => {
     if (!stopped) {

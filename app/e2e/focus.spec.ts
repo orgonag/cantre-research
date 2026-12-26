@@ -16,6 +16,8 @@ import {
  * where the focus is afterwards.
  */
 
+test.use({ answersRequests: true });
+
 /** The element with the focus: its tag, and its accessible words. */
 const focus = (page: Page) =>
   page.evaluate(() => {
@@ -97,7 +99,12 @@ test('a sheet opened beside a tapped feature gives the focus back to its button'
   await expect(canvas).toBeFocused();
 });
 
-test('Escape empties a search field, and closes the sheet when it is empty', async ({ page }) => {
+test('Escape empties a search field, and closes the sheet when it is empty', async ({
+  page,
+  browserName,
+}) => {
+  // In Safari a real key press does this. Playwright's closes the sheet the first time already.
+  test.skip(browserName === 'webkit', 'Playwright does not press Escape as a keyboard does');
   await openApp(page);
   await expect(page.locator('.hud-route')).toBeEnabled();
   for (const opener of [/^Find subdivision/, /Choose route$/]) {

@@ -518,7 +518,7 @@ test('the arrow beside the route points the way the milepost goes', async ({ pag
 });
 
 test.describe('new visit basemap default', () => {
-  test.use({ freshBasemapDefault: true });
+  test.use({ answersRequests: true, freshBasemapDefault: true });
   test('loads roads automatically and preserves an explicit off choice', async ({
     page,
     context,

@@ -15,6 +15,8 @@ import {
   test,
 } from './helpers';
 
+test.use({ answersRequests: true });
+
 test('a fresh GPS dot is centred while the rail snapshot is still downloading', async ({
   page,
   context,
@@ -133,6 +135,63 @@ test('a blocked location API can be retried without a page reload', async ({ pag
   await expect(headline(page)).toHaveText('Location permission is off');
   await page.getByRole('dialog').getByRole('button', { name: 'Retry GPS' }).click();
   await expect(card(page).locator('.card__mp')).toHaveText('MP 11.91');
+});
+
+test('Retry GPS asks again where the page itself stays refused, and keeps the lock', async ({
+  page,
+  context,
+}) => {
+  // Safari's engine keeps a refusal for as long as this object lives, whatever the user allows
+  // later. Every frame has one of its own. So does each one here, in every engine.
+  await context.addInitScript(() => {
+    const asked = ((window.top as unknown as { asked?: string[] }).asked ??= []);
+    const who = window === window.top ? 'page' : 'frame';
+    if (window.name === who) return; // WebKit runs this twice in a frame that the app adds.
+    window.name = who;
+    const device = navigator.geolocation;
+    const watch = device.watchPosition.bind(device);
+    let refusal: GeolocationPositionError | null = null;
+    device.watchPosition = (success, error, options) => {
+      const refuse = (e: GeolocationPositionError): void => {
+        refusal = e;
+        asked.push(`${who} refused`);
+        error?.(e);
+      };
+      const known = refusal;
+      if (known) {
+        setTimeout(refuse, 0, known);
+        return 0;
+      }
+      return watch(
+        success,
+        (e) => {
+          if (e.code === e.PERMISSION_DENIED) refuse(e);
+          else error?.(e);
+        },
+        options,
+      );
+    };
+  });
+  const asked = (): Promise<string[]> =>
+    page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+  await context.clearPermissions();
+  await openApp(page);
+  await expect(counter(page)).toContainText('Location off');
+  await page.locator('.hud-route').click();
+  await page.locator('#subdivision-query').fill('Alpha');
+  await page.locator('.subdivision-results button').first().click();
+  await expect(page.locator('.hud-lock')).toBeVisible();
+
+  const retry = counter(page).getByRole('button', { name: 'Retry GPS' });
+  await retry.click();
+  await expect.poll(asked).toEqual(['page refused', 'page refused', 'frame refused']);
+  await expect(counter(page)).toContainText('Location off');
+  await moveTo(context, PLACES.chain);
+  await context.grantPermissions(['geolocation']);
+  await retry.click();
+  await expect(page.locator('.hud-mp')).toHaveText(/11\.9\d{2}/);
+  await expect(page.locator('.hud-lock')).toBeVisible();
+  expect(await asked()).toEqual(['page refused', 'page refused', 'frame refused', 'page refused']);
 });
 
 test('a missing GPS API still shows the device error after data loads', async ({ page }) => {

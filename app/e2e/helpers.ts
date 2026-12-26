@@ -90,6 +90,10 @@ export function coordinateStrings(places: Iterable<Place> = Object.values(PLACES
   return [...out];
 }
 
+/** What the script for WebKit below writes to the console, for the `traffic` fixture to read. */
+const PICTURE = 'e2e: a picture is taken';
+const NOTE = 'e2e: ';
+
 export type Traffic = {
   /** Every request seen so far. */
   readonly seen: { readonly url: string; readonly method: string; readonly postData: string }[];
@@ -104,10 +108,17 @@ export type Traffic = {
 export const test = base.extend<{
   traffic: Traffic;
   freshBasemapDefault: boolean;
+  /**
+   * For a test that answers requests itself after the app's first start. In WebKit `page.route` gets
+   * no request of a page that a service worker controls, so there the app gets none: it is told
+   * that its worker is active, and goes on as if it were saved.
+   */
+  answersRequests: boolean;
   /** Keeps the mocked device at a place, for a test that looks at the live fix for a long time. */
   stay: (place: Place) => Promise<void>;
 }>({
   freshBasemapDefault: [false, { option: true }],
+  answersRequests: [false, { option: true }],
   // No test reaches another site, not even by a click on a link: the rule below stops such a
   // request, and the `traffic` fixture then fails the test. A test that needs the map service
   // answers for it with a rule of its own, which comes first.
@@ -126,7 +137,12 @@ export const test = base.extend<{
   // The mocked device of the installed Playwright (1.64.0, WebKit 2370) gives the time of a
   // position in microseconds, although Playwright passes Date.now(). Only that unit is corrected
   // here: the app goes on refusing a position from the future.
-  page: async ({ page, context, browserName }, use) => {
+  //
+  // For each picture that Playwright takes in WebKit it adds a style to the page and takes it away
+  // again. The page's own policy refuses it. The script tells `traffic`, which then drops that one
+  // message. Every other refusal fails the test, and as WebKit's message does not say what was
+  // refused, the script notes that too.
+  page: async ({ page, context, browserName, answersRequests }, use) => {
     if (browserName === 'chromium') {
       await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
       await context.addInitScript(() => {
@@ -138,19 +154,51 @@ export const test = base.extend<{
       });
     }
     if (browserName === 'webkit')
+      await context.addInitScript(
+        ({ PICTURE, NOTE }) => {
+          if ('e2e' in window) return; // It runs twice in a frame that the app adds.
+          Object.assign(window, { e2e: true });
+          new MutationObserver((changes) => {
+            for (const { addedNodes } of changes)
+              for (const { nodeName, textContent } of addedNodes)
+                if (nodeName === 'STYLE' && textContent === 'body {}') console.debug(PICTURE);
+          }).observe(document, { childList: true, subtree: true });
+          document.addEventListener('securitypolicyviolation', (e) => {
+            const where =
+              e.target instanceof Element ? e.target.outerHTML.slice(0, 300) : 'document';
+            const at = `${e.sourceFile}:${String(e.lineNumber)}:${String(e.columnNumber)}`;
+            console.debug(`${NOTE}${e.effectiveDirective} ${e.blockedURI} at ${at} in ${where}`);
+          });
+          for (const name of ['webglcontextlost', 'webglcontextrestored'])
+            document.addEventListener(
+              name,
+              () => {
+                console.debug(`${NOTE}${name} after ${String(Math.round(performance.now()))} ms`);
+              },
+              true,
+            );
+          const original = navigator.geolocation.watchPosition.bind(navigator.geolocation);
+          navigator.geolocation.watchPosition = (success, error, options) =>
+            original(
+              (p) => {
+                success({
+                  coords: p.coords,
+                  timestamp: p.timestamp > 100 * Date.now() ? p.timestamp / 1000 : p.timestamp,
+                  toJSON: () => ({}),
+                });
+              },
+              error,
+              options,
+            );
+        },
+        { PICTURE, NOTE },
+      );
+    if (browserName === 'webkit' && answersRequests)
       await context.addInitScript(() => {
-        const original = navigator.geolocation.watchPosition.bind(navigator.geolocation);
-        navigator.geolocation.watchPosition = (success, error, options) =>
-          original(
-            (p) => {
-              success({
-                coords: p.coords,
-                timestamp: p.timestamp > 100 * Date.now() ? p.timestamp / 1000 : p.timestamp,
-                toJSON: () => ({}),
-              });
-            },
-            error,
-            options,
+        const registration = { active: {}, installing: null, waiting: null };
+        navigator.serviceWorker.register = () =>
+          Promise.resolve(
+            Object.assign(new EventTarget(), registration) as unknown as ServiceWorkerRegistration,
           );
       });
     await use(page);
@@ -169,7 +217,7 @@ export const test = base.extend<{
     clearInterval(timer);
   },
   traffic: [
-    async ({ context, baseURL, freshBasemapDefault }, use) => {
+    async ({ context, baseURL, freshBasemapDefault }, use, testInfo) => {
       // Existing opt-out/privacy cases explicitly start with a saved off choice.
       // Fresh-default cases opt out of this fixture and exercise the real startup default.
       if (!freshBasemapDefault)
@@ -185,9 +233,14 @@ export const test = base.extend<{
         urls: () => traffic.seen.map((r) => r.url).filter((u) => u.startsWith('http')),
         refused: [],
       };
+      const notes = new Set<string>();
       context.on('console', (message) => {
-        if (message.text().includes('Content Security Policy'))
-          traffic.refused.push(message.text());
+        const text = message.text();
+        if (text === PICTURE) {
+          if (traffic.refused.at(-1)?.startsWith('Refused to apply a stylesheet'))
+            traffic.refused.pop();
+        } else if (text.startsWith(NOTE)) notes.add(text);
+        else if (text.includes('Content Security Policy')) traffic.refused.push(text);
       });
       context.on('request', (request) => {
         traffic.seen.push({
@@ -208,7 +261,11 @@ export const test = base.extend<{
         );
       });
       await use(traffic);
-      expect(traffic.refused, 'refused by the security policy').toEqual([]);
+      // The browser can take the map's graphics memory away, and the map stands still until it has it
+      // back. The tests bear that, but the log should say so.
+      const lost = [...notes].filter((note) => note.includes('webglcontext'));
+      if (lost.length > 0) console.log(`${testInfo.title}: ${lost.join(', ')}`);
+      expect(traffic.refused, ['refused by the security policy', ...notes].join('\n')).toEqual([]);
 
       // The privacy rules, checked on everything the test made the browser send.
       const wanted = coordinateStrings();
