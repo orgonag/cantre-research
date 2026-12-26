@@ -1,16 +1,16 @@
 # Prior art: TrackPilot — study, not copying
 
-Inspected [TrackPilot commit d15f712](https://github.com/steidlmichael2000-stack/trackpilot/tree/d15f71265cd720cb6ae8826c6faabd53043026fb)
-read-only. No third-party code/tests were executed or implementation/data copied into
-CANTRE. The owner does not want TrackPilot data copied; use independently obtained
-public sources and independently authored implementation after discussion.
+Inspected [TrackPilot commit d15f712](https://github.com/steidlmichael2000-stack/topovo/tree/d15f71265cd720cb6ae8826c6faabd53043026fb)
+(renamed Topovo in November 2026) read-only. No third-party code/tests were executed or
+implementation/data copied into CANTRE. The owner does not want TrackPilot data copied; use
+independently obtained public sources and independently authored implementation after discussion.
 
 Observed code implements live GPS-to-kilometre calculation. Its primary DB InfraGO
 path uses calibrated section endpoints and cumulative polyline distances; OSM fallback
 uses kilometre stones and sometimes reconstructed paths or bounded extrapolation.
 The formula is closely related to our method; calibrated source data is a material
 advantage, not proof of superior projection math. See
-[projection and selection](https://github.com/steidlmichael2000-stack/trackpilot/blob/d15f71265cd720cb6ae8826c6faabd53043026fb/infrago.js#L267-L359).
+[projection and selection](https://github.com/steidlmichael2000-stack/topovo/blob/d15f71265cd720cb6ae8826c6faabd53043026fb/infrago.js#L267-L359).
 
 Useful ideas to study: small route bundles, cached cumulative lengths, separate map
 and calculation data, visible projection residuals and source-specific labels.

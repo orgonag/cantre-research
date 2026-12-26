@@ -1,11 +1,13 @@
 import { fromLocalM } from '@cantre/core';
 import type { LatLon, NetworkAsset, NetworkView } from '@cantre/core';
 import type {
+  ExpressionSpecification,
   GeoJSONSourceSpecification,
   LayerSpecification,
   StyleSpecification,
 } from 'maplibre-gl';
 import { t } from '../i18n/index.js';
+import { BASEMAP_ORIGIN } from './basemapHost.js';
 import type { MapDestination, Pin } from './find.js';
 import { assetCompanies, companiesOf, companyPaint } from './companies.js';
 
@@ -239,10 +241,12 @@ export function destinationFiltered(
 }
 
 /** CSS pixels for the search bar, controls and result card. Keep a positive map
- * area on short windows, where a full phone card would consume the whole height. */
+ * area on short windows, where a full phone card would consume the whole height.
+ * On a sideways phone they stand in a column that ends before the middle of the map:
+ * keep that breakpoint in step with style.css. */
 export function destinationPadding(width: number, height: number) {
-  if (width >= 640 && height <= 500) {
-    return { top: 32, left: 346, right: 60, bottom: 72 };
+  if (width >= 480 && height <= 500) {
+    return { top: 32, left: Math.min(346, width / 2), right: 60, bottom: 90 };
   }
   return {
     top: Math.min(90, height * 0.2),
@@ -267,8 +271,18 @@ export function pinsData(pins: readonly Pick<Pin, 'at'>[]): Collection<NoProps> 
 // ---------------------------------------------------------------------------------------------
 // Style
 
-/** The only basemap host. Layers allows a persistent opt-out. */
-export const BASEMAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+/** The basemap style, on the only basemap host. Layers allows a persistent opt-out. */
+export const BASEMAP_STYLE_URL = `${BASEMAP_ORIGIN}/styles/liberty`;
+
+/**
+ * True when the map may fetch `url`: from this app's own address (`page`) or the basemap host.
+ * A style names the hosts of its tiles, letters and icons itself, so a changed style could send
+ * the area on the screen to someone else. The page's security policy refuses that as well, but not
+ * for a request that the map's worker makes by itself.
+ */
+export function allowedMapUrl(url: string, page: string): boolean {
+  return [new URL(page).origin, BASEMAP_ORIGIN].includes(new URL(url, page).origin);
+}
 
 /** Source ids of the layers the app adds on top of whatever style is loaded. */
 export const SOURCE = {
@@ -298,6 +312,39 @@ const PALETTE = {
   light: { bg: '#f2f1ec', halo: '#ffffff', track: '#0b4f9e', other: '#6b6b6b', asset: '#b03a00' },
   dark: { bg: '#1a1a1a', halo: '#000000', track: '#8ab8f5', other: '#b0b0b0', asset: '#ffb37a' },
 } as const;
+
+/** The casing that sets lines and dots off from whatever is under them. */
+export const haloOf = (dark: boolean): string => (dark ? PALETTE.dark : PALETTE.light).halo;
+
+/** Which tracks each line style draws. Every track has exactly one. */
+const TRACK_STYLES: Readonly<
+  Record<'tracks-other' | 'tracks-chain' | 'tracks-shared', ExpressionSpecification>
+> = {
+  'tracks-other': ['==', ['get', 'kind'], 'other'],
+  'tracks-chain': ['all', ['==', ['get', 'kind'], 'chain'], ['!', ['get', 'shared']]],
+  'tracks-shared': ['all', ['==', ['get', 'kind'], 'chain'], ['get', 'shared']],
+};
+
+/**
+ * The filters of the track layers when only the tracks of `company` are shown, or of every company
+ * when it is empty. `null` draws all of them: the casing lies under each line style.
+ */
+export function trackFilters(
+  company: string,
+): readonly (readonly [layer: string, filter: ExpressionSpecification | null])[] {
+  const theirs: ExpressionSpecification | null = company
+    ? ['in', company, ['get', 'companyIds']]
+    : null;
+  return [
+    ['tracks-halo', theirs],
+    ...Object.entries(TRACK_STYLES).map(
+      ([layer, style]): readonly [string, ExpressionSpecification] => [
+        layer,
+        theirs ? ['all', style, theirs] : style,
+      ],
+    ),
+  ];
+}
 
 /**
  * The app's layers. Tracks are lines, assets are circles, the fix is a circle with an accuracy
@@ -329,7 +376,7 @@ export function cantreLayers(dark: boolean): LayerSpecification[] {
       id: 'tracks-other',
       type: 'line',
       source: SOURCE.tracks,
-      filter: ['==', ['get', 'kind'], 'other'],
+      filter: TRACK_STYLES['tracks-other'],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': [...colour], 'line-width': 2, 'line-dasharray': [2, 1.5] },
     },
@@ -337,7 +384,7 @@ export function cantreLayers(dark: boolean): LayerSpecification[] {
       id: 'tracks-chain',
       type: 'line',
       source: SOURCE.tracks,
-      filter: ['all', ['==', ['get', 'kind'], 'chain'], ['!', ['get', 'shared']]],
+      filter: TRACK_STYLES['tracks-chain'],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': [...colour], 'line-width': 3 },
     },
@@ -345,7 +392,7 @@ export function cantreLayers(dark: boolean): LayerSpecification[] {
       id: 'tracks-shared',
       type: 'line',
       source: SOURCE.tracks,
-      filter: ['all', ['==', ['get', 'kind'], 'chain'], ['get', 'shared']],
+      filter: TRACK_STYLES['tracks-shared'],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': [...colour], 'line-width': 3, 'line-dasharray': [3, 1.5] },
     },
@@ -408,7 +455,9 @@ export function offlineStyle(dark: boolean): StyleSpecification {
     sources: cantreSources(),
     layers: [
       {
-        id: 'background',
+        // Not the usual 'background': basemap styles use that name, and `themePaint` must only
+        // recolour the app's own.
+        id: 'cantre-background',
         type: 'background',
         paint: { 'background-color': (dark ? PALETTE.dark : PALETTE.light).bg },
       },
@@ -418,11 +467,35 @@ export function offlineStyle(dark: boolean): StyleSpecification {
 }
 
 /**
- * The attribution lines for the map corner (spec §11): the OGL-Canada sentence always, and the
- * OpenStreetMap / OpenFreeMap credit only while the basemap is on.
+ * Every colour of the app's own layers in one theme, as [layer id, paint property, value]: what
+ * has to change on an open map when the phone switches between light and dark.
  */
-export function attributionOf(basemap: boolean): readonly string[] {
+export function themePaint(
+  dark: boolean,
+): readonly (readonly [layer: string, name: string, value: unknown])[] {
+  return offlineStyle(dark).layers.flatMap((layer) =>
+    Object.entries(layer.paint ?? {})
+      .filter(([name]) => name.endsWith('-color'))
+      .map(([name, value]: [string, unknown]) => [layer.id, name, value] as const),
+  );
+}
+
+/** One credit: its text, and the licence or source page it links to. */
+export type Credit = { readonly text: string; readonly href: string };
+
+/**
+ * The credits for the map corner and About: the Open Government Licence always (both rail
+ * sources use it), and the basemap's while it is on. The wording and the links are what the
+ * licences ask for; OpenMapTiles and OpenStreetMap require theirs, OpenFreeMap asks for one.
+ */
+export function attributionOf(basemap: boolean): readonly Credit[] {
+  const rail = { text: t('map.attribution.ogl'), href: t('map.attribution.oglUrl') };
   return basemap
-    ? [t('map.attribution.ogl'), t('map.attribution.osm')]
-    : [t('map.attribution.ogl')];
+    ? [
+        rail,
+        { text: 'OpenFreeMap', href: 'https://openfreemap.org/' },
+        { text: '© OpenMapTiles', href: 'https://www.openmaptiles.org/' },
+        { text: t('map.attribution.osm'), href: 'https://www.openstreetmap.org/copyright' },
+      ]
+    : [rail];
 }

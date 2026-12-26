@@ -86,6 +86,8 @@ occurrence data (its locations are derived from NRWN, so it is not independent).
 - `JUNCTION` (14,981): `TRAJUNCTYP` Switch/End/Administrative/**Diamond** (41 in Ontario).
 - CRS: NAD83(CSRS98) geographic. `GEOACCURA` is mostly `10`; its unit and meaning are
   unverified until checked against the NRWN data product specification (task in M2).
+  *Note, 2026-12-24: M2 verified both. The value is in metres, a 90 % circular error (CMAS)
+  stated by the producer, not a measured one. See [DATA.md](../../DATA.md#geoaccura).*
 
 **Anchor tiers** (owner decision, 2026-10-24). Every anchor carries one tier, and every
 milepost shown carries the lower tier of its two bracketing anchors:

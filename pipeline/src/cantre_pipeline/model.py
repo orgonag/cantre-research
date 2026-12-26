@@ -29,7 +29,6 @@ class Segment:
     status: str
     sub_nid: str
     sub_name: str
-    operator_mk: str
     operator_name: str
     owner: str
     use_type: str
@@ -79,7 +78,11 @@ class LineFeature:
 
 @dataclass(frozen=True)
 class Network:
-    """All validated features of one province plus the audit lines raised while validating."""
+    """All validated features of one province plus the audit lines raised while validating.
+
+    ``track_record_years`` lists, ascending, every year in which a TRACK record was created or
+    revised. It is empty when no record has a usable date.
+    """
 
     province: str
     segments: tuple[Segment, ...]
@@ -89,4 +92,5 @@ class Network:
     structures_pt: tuple[PointFeature, ...]
     structures_ln: tuple[LineFeature, ...]
     junctions: tuple[PointFeature, ...]
+    track_record_years: tuple[int, ...]
     audit: tuple[AuditRecord, ...]

@@ -19,8 +19,24 @@ describe('search input', () => {
     for (const text of ['Alpha 11.5', 'Alpha  MP 11,5', ' Alpha pm11.5 ']) {
       expect(parseSearch(text)).toEqual({ kind: 'name', name: 'Alpha', mp: 11.5 });
     }
+    for (const word of ['mile', 'Miles', 'milepost', 'mille', 'milles', 'point milliaire']) {
+      expect(parseSearch(`Alpha ${word} 11.5`), word).toMatchObject({ name: 'Alpha', mp: 11.5 });
+    }
     expect(parseSearch('CN Valley 0')).toEqual({ kind: 'name', name: 'CN Valley', mp: 0 });
     expect(parseMilepost('9'.repeat(400))).toBeNull();
+  });
+  it('recognises a milepost without a name, a number that nearly every line has', () => {
+    for (const text of [
+      'MP 12.5',
+      'mp12.5',
+      'M.P. 12',
+      'PM 12,5',
+      'Mile 12',
+      'point milliaire 12,5',
+    ])
+      expect(parseSearch(text), text).toEqual({ kind: 'mpOnly' });
+    expect(parseSearch('MP')).toMatchObject({ kind: 'name', name: 'MP' });
+    expect(parseSearch('Mile End 12')).toMatchObject({ kind: 'name', name: 'Mile End', mp: 12 });
   });
   it('accepts pasted coordinates, with a decimal point or French decimal commas', () => {
     for (const text of [
@@ -37,6 +53,12 @@ describe('search input', () => {
     for (const text of ['-102.3, 51.5', '51.5,', '51.5, 102.3', '0, 0', '50 -100 20']) {
       expect(parseSearch(text).kind).toBe('invalid');
     }
+  });
+  it('recognises degrees and minutes, so that the app can say which format it takes', () => {
+    for (const text of ['52°07′12″N 106°40′W', '52.13° N, 106.67° W', 'N52 07.2 W106 40.1']) {
+      expect(parseSearch(text).kind, text).toBe('invalid');
+    }
+    expect(parseSearch('N52').kind).toBe('name');
   });
 });
 
@@ -77,6 +99,43 @@ const network = net({
   ],
 });
 
+describe('names written in another way', () => {
+  const rows = searchCatalogue(
+    net({
+      chains: [
+        chain('a', 'a', 'St-Laurent', 0, 500),
+        chain('b', 'b', 'Fort St. John', 0, 500),
+        chain('c', 'c', 'Sainte-Rose', 0, 500),
+        { ...chain('d', 'd', 'Kingston', 0, 500), operators: ['GO'] },
+      ],
+    }),
+  );
+  const names = (text: string) => searchMatches(rows, text).map((row) => row.option.name);
+
+  it('takes Saint for St and Sainte for Ste, from the first letters on, and the reverse', () => {
+    for (const text of ['Saint-Laurent', 'saint laur', 'St-Laurent', 'st. laurent']) {
+      expect(names(text), text).toEqual(['St-Laurent']);
+    }
+    expect(names('sai')).toEqual(['Fort St. John', 'Sainte-Rose', 'St-Laurent']);
+    expect(names('Fort Saint John')).toEqual(['Fort St. John']);
+    expect(names('Ste Rose')).toEqual(['Sainte-Rose']);
+  });
+
+  it('knows the two large railways by their French names, in either language', () => {
+    for (const lang of ['en', 'fr'] as const) {
+      setLang(lang);
+      expect(names('Canadien National')).toHaveLength(3);
+      expect(names('Canadien Pacifique')).toHaveLength(0);
+    }
+  });
+
+  it('finds a line without a name by the words that stand for it', () => {
+    const unnamed = searchCatalogue(net({ chains: [chain('n', 'None', 'None', 0, 500)] }));
+    expect(searchMatches(unnamed, 'unnamed')).toHaveLength(1);
+    expect(unnamed[0]?.option.label).toBe('Unnamed line (CN)');
+  });
+});
+
 describe('map catalogue independent of the GPS picker', () => {
   it('preserves distinct identities, includes uncalibrated spurs and searches operator aliases', () => {
     const rows = searchCatalogue(network);
@@ -99,6 +158,10 @@ describe('map catalogue independent of the GPS picker', () => {
       { from: 10, to: 11.5 },
       { from: 12.5, to: 13 },
     ]);
+    const reversed = { ...network, intervals: [...network.intervals].reverse() };
+    expect(searchCatalogue(reversed).find((row) => row.option.nid === 'north-id')?.ranges).toEqual(
+      ranges,
+    );
     expect(missingMileage(ranges, 12)).toContain('between MP 11.50 and MP 12.50');
     expect(missingMileage(ranges, 9)).toContain('No calibrated range');
     expect(missingMileage([], 12)).toContain('no milepost data');

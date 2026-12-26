@@ -54,12 +54,15 @@ LAYER_FIELDS: dict[str, list[tuple[str, str, int, int]]] = {
         ("USETYPE", _C, 30, 0),
         ("STATUS", _C, 20, 0),
         ("OPERATOENA", _C, 100, 0),
-        ("OPERATORMK", _C, 10, 0),
         ("OWNERENA", _C, 100, 0),
         ("SUBDI1NID", _C, 32, 0),
         ("SUBDI1NAME", _C, 100, 0),
         ("SUBDI2NID", _C, 32, 0),
         ("GEOACCURA", _N, 3, 0),
+        ("GEOCREDATE", _C, 8, 0),
+        ("GEOREVDATE", _C, 8, 0),
+        ("ATTCREDATE", _C, 8, 0),
+        ("ATTREVDATE", _C, 8, 0),
     ],
     "CROSSING": [
         ("NID", _C, 32, 0),
@@ -206,17 +209,19 @@ class NrwnFixture:
         cls: str = "Main",
         status: str = "Operational",
         sub: Sub = ("S1", "Alpha"),
-        op: str = "CN",
+        op: str = "Canadian National",
         extra_parts: Sequence[Sequence[LatLon]] = (),
         geoaccura: int = 10,
         owner: str = "Owner",
         use_type: str = "Freight",
         track_name: str = "None",
         sub2: str = "None",
+        attrs: Mapping[str, object] | None = None,
     ) -> None:
         """Add a TRACK segment. ``pts`` is ``(lat, lon)`` vertices or ``None`` (null shape).
 
-        ``extra_parts`` adds further parts, making the shape multipart.
+        ``extra_parts`` adds further parts, making the shape multipart. ``op`` is the operator's
+        full name. ``attrs`` sets any other column, such as the record dates.
         """
         self._add(
             "TRACK",
@@ -229,12 +234,12 @@ class NrwnFixture:
                 "USETYPE": use_type,
                 "STATUS": status,
                 "OPERATOENA": op,
-                "OPERATORMK": op,
                 "OWNERENA": owner,
                 "SUBDI1NID": sub[0],
                 "SUBDI1NAME": sub[1],
                 "SUBDI2NID": sub2,
                 "GEOACCURA": geoaccura,
+                **(attrs or {}),
             },
         )
 
@@ -376,13 +381,16 @@ class NrwnFixture:
         for layer, fields in LAYER_FIELDS.items():
             kept = [f for f in fields if (layer, f[0]) not in self.drop_fields]
             base = self.shp_dir / f"NRWN_{self.province.upper()}_2_0_{layer}"
-            w = shapefile.Writer(str(base), shapeType=_SHAPE_TYPES[layer], encoding="latin-1")
+            w = shapefile.Writer(str(base), shapeType=_SHAPE_TYPES[layer], encoding="cp1252")
             for name, kind, size, dec in kept:
                 w.field(name, kind, size, dec)
             for row in self._rows[layer]:
                 self._write_geometry(w, layer, row.parts)
                 w.record(*[row.values[f[0]] for f in kept])
             w.close()
+            with base.with_suffix(".dbf").open("r+b") as dbf:
+                dbf.seek(29)
+                dbf.write(b"\x57")  # the language byte of every real file; pyshp leaves it 0
             base.with_suffix(".prj").write_text(self.prj_text, encoding="ascii")
         with self.tc_path.open("w", encoding="utf-8-sig", newline="") as fh:
             cols = [c for c in TC_COLUMNS if c not in self.drop_tc_columns]

@@ -1,16 +1,20 @@
-import { useMemo, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { NetworkView } from '@cantre/core';
 import { getLang, t } from '../i18n/index.js';
 import {
   findBySubdivision,
   formatSearchMp,
+  optionNow,
   parseMilepost,
   pinText,
   presentTap,
   type MapDestination,
 } from '../logic/find.js';
 import { missingMileage, parseSearch, searchCatalogue, searchMatches } from '../logic/search.js';
+import type { Settings } from '../logic/settings.js';
+import { coordinates } from '../logic/units.js';
 import '../search.css';
+import { ResultList, SpokenResult } from './Results.js';
 
 type Row = ReturnType<typeof searchCatalogue>[number];
 
@@ -25,29 +29,35 @@ function coverage(row: Row) {
  * never the active GPS reference. All lookups use the installed network. */
 export function FindLocation({
   net,
+  units,
   onShowOnMap,
   initial,
   initialMpText,
 }: {
   readonly net: NetworkView;
+  readonly units: Settings['units'];
   readonly onShowOnMap?: (target: MapDestination) => void;
   readonly initial?: MapDestination | undefined;
   readonly initialMpText?: string | undefined;
 }) {
   const lang = getLang();
   const catalogue = useMemo(() => searchCatalogue(net), [net, lang]);
-  const start = initial?.kind === 'coordinates' ? undefined : initial?.option;
+  const start =
+    initial && initial.kind !== 'coordinates' ? optionNow(net, initial.option) : undefined;
   const mpText = initialMpText ?? (initial?.kind === 'milepost' ? formatSearchMp(initial.mp) : '');
   const [initialText] = useState(() =>
     initial?.kind === 'coordinates'
-      ? `${String(initial.at.lat)}, ${String(initial.at.lon)}`
+      ? coordinates(initial.at)
       : [start?.name, mpText].filter(Boolean).join(' '),
   );
   const [text, setText] = useState(initialText);
   const input = useRef<HTMLInputElement>(null);
+  // `autoFocus` works when the sheet opens, not when the menu in an open sheet becomes this one.
+  useLayoutEffect(() => {
+    input.current?.focus();
+  }, []);
   // Preserve the chosen identity when two rows share a name. Any edit resets it.
   const [selected, setSelected] = useState(start?.nid);
-  const [limit, setLimit] = useState(20);
   const query = useMemo(() => parseSearch(text), [text]);
   const matches = useMemo(
     () => (query.kind === 'name' ? searchMatches(catalogue, query.name) : []),
@@ -65,8 +75,8 @@ export function FindLocation({
     [net, row, mp, invalidMp],
   );
   const point = useMemo(
-    () => (query.kind === 'coordinates' ? presentTap(net, query.at) : null),
-    [net, query, lang],
+    () => (query.kind === 'coordinates' ? presentTap(net, query.at, units) : null),
+    [net, query, units, lang],
   );
   const target: MapDestination | null =
     query.kind === 'coordinates'
@@ -110,7 +120,6 @@ export function FindLocation({
           aria-describedby="find-hint"
           onInput={(event) => {
             setSelected(undefined);
-            setLimit(20);
             setText(event.currentTarget.value);
           }}
         />
@@ -119,22 +128,19 @@ export function FindLocation({
         </p>
         <div class="find__result" role="status">
           {query.kind === 'invalid' && <p>{t('search.invalidCoordinates')}</p>}
+          {query.kind === 'mpOnly' && <p>{t('search.mpOnly')}</p>}
           {invalidMp && <p>{t('find.invalidMp')}</p>}
           {query.kind === 'name' && !matches.length && !invalidMp && <p>{t('search.noMatch')}</p>}
           {query.kind === 'coordinates' && point && (
             <>
-              <strong>{t('search.coords', { lat: query.at.lat, lon: query.at.lon })}</strong>
+              <strong>{t('search.coords', { at: coordinates(query.at) })}</strong>
               <p class="muted">{t('map.tap.label')}</p>
               {!point.rows.length && <p>{t('map.tap.none')}</p>}
               <ul class="plain">
                 {point.rows.map((item, i) => (
                   <li key={i}>
                     <strong>
-                      {t('map.tap.row', {
-                        subdivision: item.subdivision,
-                        trackClass: item.trackClass,
-                      })}{' '}
-                      · {item.company}
+                      {item.subdivision}, <span lang="en">{item.trackClass}</span> · {item.company}
                     </strong>
                     <div>
                       {item.mpText ?? item.noMpText} · {item.offsetText}
@@ -191,10 +197,17 @@ export function FindLocation({
           </button>
         )}
       </form>
+      <SpokenResult
+        text={
+          text.trim() && query.kind === 'name' && !found && matches.length
+            ? t('search.count', { count: matches.length })
+            : ''
+        }
+      />
       {query.kind === 'name' && !found && !invalidMp && matches.length > 0 && (
         <>
-          <ul class="plain find__options">
-            {matches.slice(0, limit).map((item) => (
+          <ResultList key={text} class="plain find__options" rows={matches}>
+            {(item) => (
               <li key={item.option.nid}>
                 <button
                   type="button"
@@ -224,18 +237,8 @@ export function FindLocation({
                   <span aria-hidden="true">›</span>
                 </button>
               </li>
-            ))}
-          </ul>
-          {matches.length > limit && (
-            <button
-              type="button"
-              onClick={() => {
-                setLimit(limit + 20);
-              }}
-            >
-              {t('mainline.more')}
-            </button>
-          )}
+            )}
+          </ResultList>
         </>
       )}
     </section>

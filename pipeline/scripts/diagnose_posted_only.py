@@ -84,9 +84,12 @@ def main(province: str) -> int:
                     f"  posted-only pass dropped posted {a.mp} @ {a.s_m:.0f} m; "
                     f"nearest all-tier kept anchors: {near}"
                 )
-    for name, (a, p) in sorted(totals.items()):
-        if p > a:
-            print(f"SUBDIVISION {name}: all-tier {a / 1000:.3f} km, posted-only {p / 1000:.3f} km")
+    for name, (all_m, posted_m) in sorted(totals.items()):
+        if posted_m > all_m:
+            print(
+                f"SUBDIVISION {name}: all-tier {all_m / 1000:.3f} km, "
+                f"posted-only {posted_m / 1000:.3f} km"
+            )
     return 0
 
 

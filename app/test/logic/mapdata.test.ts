@@ -3,6 +3,7 @@ import { distanceM } from '@cantre/core';
 import { setLang } from '../../src/i18n/index.js';
 import {
   BASEMAP_STYLE_URL,
+  allowedMapUrl,
   assetPoints,
   attributionOf,
   cantreLayers,
@@ -13,8 +14,11 @@ import {
   displayDataOf,
   offlineStyle,
   pinsData,
+  themePaint,
+  trackFilters,
   youData,
 } from '../../src/logic/mapdata.js';
+import { companyOf } from '../../src/logic/companies.js';
 import { findBySubdivision } from '../../src/logic/find.js';
 import { ORIGIN, chain, interval, net } from './netfixture.js';
 
@@ -181,15 +185,23 @@ describe('map destinations', () => {
     expect(destinationPadding(390, 844)).toMatchObject({ top: 90, bottom: 225 });
     expect(destinationPadding(1200, 900)).toMatchObject({ top: 90, bottom: 225 });
     for (const [width, height] of [
+      [480, 320],
+      [568, 320],
       [640, 360],
       [844, 390],
     ] as const) {
-      const { left, right } = destinationPadding(width, height);
-      expect(left).toBeGreaterThan(310);
-      expect(left + right).toBeLessThan(width);
+      const { left, right, top, bottom } = destinationPadding(width, height);
+      // The counter's column: 9 px from the edge, 310 px wide, and 24 px short of the middle.
+      expect(left).toBeGreaterThan(9 + Math.min(310, width / 2 - 9 - 24));
+      // The position stays in the middle of the map, beside the column.
+      expect(left).toBeLessThanOrEqual(width / 2);
+      expect(left + right).toBeLessThan(width - 150);
+      // The row of buttons, 44 px high and 36 px from the bottom.
+      expect(bottom).toBeGreaterThan(44 + 36);
+      expect(top + bottom).toBeLessThan(height - 150);
     }
-    const tiny = destinationPadding(500, 300);
-    expect(tiny.top + tiny.bottom).toBeLessThan(300);
+    const tiny = destinationPadding(320, 256);
+    expect(tiny.top + tiny.bottom).toBeLessThan(256);
   });
 });
 
@@ -262,6 +274,50 @@ describe('offlineStyle (basemap off: no request may leave the device, ruling P15
     expect(JSON.stringify(style)).not.toMatch(/https?:|\/\//);
   });
 
+  describe('the tracks', () => {
+    /** The few filter expressions that the track layers use, with MapLibre's meaning. */
+    const value = (expression: unknown, of: Readonly<Record<string, unknown>>): unknown => {
+      if (!Array.isArray(expression)) return expression;
+      const [operator, ...args] = expression as readonly unknown[];
+      if (operator === 'all') return args.every((arg) => value(arg, of) === true);
+      if (operator === '!') return value(args[0], of) !== true;
+      if (operator === '==') return value(args[0], of) === value(args[1], of);
+      if (operator === 'in') return (value(args[1], of) as unknown[]).includes(value(args[0], of));
+      if (operator === 'get') return of[String(args[0])];
+      if (operator === 'literal') return args[0];
+      throw new Error(`not used so far: ${String(operator)}`);
+    };
+    const both = { ...c1, id: 'c2', chainBaseId: 'c2', operators: ['CN', 'CP'] };
+    const tracks = displayDataOf(net({ chains: [c1, both], segments: sample.segments })).tracks;
+    /** For each track the layers that draw it. */
+    const layersOf = (company: string) =>
+      tracks.features.map(({ properties }) =>
+        trackFilters(company)
+          .filter(([, filter]) => filter === null || value(filter, properties) === true)
+          .map(([layer]) => layer),
+      );
+
+    it('are each drawn in one line style, on the casing', () => {
+      expect(layersOf('')).toEqual([
+        ['tracks-halo', 'tracks-chain'],
+        ['tracks-halo', 'tracks-shared'],
+        // Yards, spurs and sidings: they are never part of a chain.
+        ['tracks-halo', 'tracks-other'],
+      ]);
+    });
+
+    it('of other companies are left out when one is chosen', () => {
+      expect(layersOf(companyOf('CP').id)).toEqual([[], ['tracks-halo', 'tracks-shared'], []]);
+    });
+
+    it('have these filters from the start', () => {
+      for (const [id, filter] of trackFilters('')) {
+        const layer = style.layers.find((one) => one.id === id);
+        expect(layer && 'filter' in layer ? layer.filter : null, id).toEqual(filter);
+      }
+    });
+  });
+
   it('only draws layers whose source exists, and has a dark variant', () => {
     for (const layer of style.layers) {
       if ('source' in layer) {
@@ -273,23 +329,66 @@ describe('offlineStyle (basemap off: no request may leave the device, ruling P15
       expect(layer.type).not.toBe('symbol');
     }
   });
+
+  it('turns into the style of the other theme with nothing but the listed colours', () => {
+    const open = structuredClone(style);
+    for (const [id, name, value] of themePaint(true)) {
+      const paint = open.layers.find((layer) => layer.id === id)?.paint;
+      expect(paint, `${id} ${name}`).toHaveProperty(name);
+      Object.assign(paint ?? {}, { [name]: value });
+    }
+    expect(open).toEqual(offlineStyle(true));
+  });
 });
 
 describe('attribution', () => {
-  it('always has the OGL-Canada sentence, and OSM only when the basemap is on', () => {
-    const off = attributionOf(false);
-    expect(off).toEqual([
-      'Contains information licensed under the Open Government Licence – Canada',
+  // Who must be credited, and that each credit is a link, comes from the licences: the Open
+  // Government Licence, and https://openfreemap.org ("required by their licenses").
+  it('always credits the rail data, and the basemap sources only when the basemap is on', () => {
+    const ogl = {
+      text: 'Contains information licensed under the Open Government Licence – Canada',
+      href: 'https://open.canada.ca/en/open-government-licence-canada',
+    };
+    expect(attributionOf(false)).toEqual([ogl]);
+    expect(attributionOf(true)).toEqual([
+      ogl,
+      { text: 'OpenFreeMap', href: 'https://openfreemap.org/' },
+      { text: '© OpenMapTiles', href: 'https://www.openmaptiles.org/' },
+      { text: '© OpenStreetMap contributors', href: 'https://www.openstreetmap.org/copyright' },
     ]);
-    const on = attributionOf(true);
-    expect(on[0]).toBe(off[0]);
-    expect(on).toHaveLength(2);
-    expect(on[1]).toContain('OpenStreetMap');
-    expect(on[1]).toContain('OpenFreeMap');
+  });
+
+  it('links the French licence in French', () => {
+    setLang('fr');
+    expect(attributionOf(false)).toEqual([
+      {
+        text: "Contient de l'information visée par la Licence du gouvernement ouvert – Canada",
+        href: 'https://ouvert.canada.ca/fr/licence-du-gouvernement-ouvert-canada',
+      },
+    ]);
   });
 
   it('points the basemap at OpenFreeMap over https, the only extra host', () => {
     expect(new URL(BASEMAP_STYLE_URL).protocol).toBe('https:');
     expect(new URL(BASEMAP_STYLE_URL).hostname).toBe('tiles.openfreemap.org');
+  });
+
+  it('lets the map fetch from the app itself and the basemap host, and from nowhere else', () => {
+    const page = 'https://app.example.test/cantre/';
+    for (const url of [
+      BASEMAP_STYLE_URL,
+      'https://tiles.openfreemap.org/planet/12/845/1360.pbf',
+      'https://app.example.test/cantre/assets/x.png',
+      'assets/x.png',
+    ])
+      expect(allowedMapUrl(url, page), url).toBe(true);
+    for (const url of [
+      'https://tiles.example.test/12/845/1360.pbf',
+      'https://tiles.openfreemap.org.example.test/12/845/1360.pbf',
+      'http://tiles.openfreemap.org/12/845/1360.pbf',
+      '//tiles.example.test/sprite.json',
+      'https://tiles.openfreemap.org@example.test/',
+    ])
+      expect(allowedMapUrl(url, page), url).toBe(false);
   });
 });

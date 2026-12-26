@@ -68,6 +68,10 @@ class Chain:
     ``pts`` are quantised ``LatLon`` vertices, ``s_m[i]`` the cumulative distance to ``pts[i]`` in
     metres, ``segment_keys`` the segments in chain order and ``segment_ranges[key] = (i0, i1)``
     the vertex range of that segment, ``i1`` inclusive (neighbouring segments share a vertex).
+    ``operators`` are the distinct full operator names (``OPERATOENA``) of its segments, sorted.
+    Unchained tracks carry the same field, so the matcher can tell that a siding belongs to the
+    railway beside it. The short mark (``OPERATORMK``) cannot serve: several railways are marked
+    ``Unknown`` and two share ``SRCL`` (ruling R35).
     """
 
     id: str
@@ -158,7 +162,7 @@ def _make_chain(path: list[_Step], sub_nid: str, *, cycle: bool) -> Chain:
         id="ch_" + digest[:16],
         sub_nid=sub_nid,
         sub_name=min(s.sub_name for s in segs),
-        operators=tuple(sorted({s.operator_mk for s in segs})),
+        operators=tuple(sorted({s.operator_name for s in segs})),
         pts=pts,
         s_m=tuple(cumulative_lengths_m(pts)),
         segment_keys=keys,

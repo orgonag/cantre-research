@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'preact/hooks';
 import type { NetworkView } from '@cantre/core';
-import { getLang, t } from '../i18n/index.js';
+import { t } from '../i18n/index.js';
 import {
   findBySubdivision,
   formatSearchMp,
   hasMileage,
+  optionNow,
   parseMilepost,
   type MapDestination,
 } from '../logic/find.js';
 import { destinationFiltered } from '../logic/mapdata.js';
+import { coordinates } from '../logic/units.js';
 import { Icon } from './Icon.js';
 
 /** Exploration has its own result, independent of both the GPS fix and the route lock. */
@@ -61,13 +63,7 @@ export function MapPreview({
                 ? t('lookup.point')
                 : t('lookup.mp', { mp: formatSearchMp(target.mp) })}
           </div>
-          <strong>
-            {point
-              ? [target.at.lat, target.at.lon]
-                  .map((v) => v.toLocaleString(getLang(), { maximumFractionDigits: 6 }))
-                  .join('  ·  ')
-              : target.option.label}
-          </strong>
+          <strong>{point ? coordinates(target.at) : optionNow(net, target.option).label}</strong>
         </div>
         <button
           type="button"

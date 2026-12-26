@@ -2,13 +2,17 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from './Icon.js';
 import { t } from '../i18n/index.js';
 
-/** The lit state describes a held browser lock, not just a user's request. */
-export function WakeButton() {
+/**
+ * The lit state describes a held browser lock, not just a user's request, and a tap acts on that
+ * state: an unlit button always asks again, also after the browser refused (low battery) or
+ * dropped the lock. `onFailed` tells the caller to show or clear the refusal, because an unlit
+ * button looks the same before and after one.
+ */
+export function WakeButton({ onFailed }: { onFailed: (failed: boolean) => void }) {
   const wanted = useRef(false);
   const lock = useRef<WakeLockSentinel | null>(null);
   const sequence = useRef(0);
   const [active, setActive] = useState(false);
-  const [failed, setFailed] = useState(false);
   const supported = typeof navigator !== 'undefined' && 'wakeLock' in navigator;
   const acquire = async () => {
     const seq = ++sequence.current;
@@ -20,7 +24,7 @@ export function WakeButton() {
       }
       lock.current = next;
       setActive(true);
-      setFailed(false);
+      onFailed(false);
       next.addEventListener('release', () => {
         if (lock.current === next) {
           lock.current = null;
@@ -30,7 +34,7 @@ export function WakeButton() {
     } catch {
       if (seq === sequence.current) {
         setActive(false);
-        setFailed(true);
+        onFailed(true);
       }
     }
   };
@@ -48,32 +52,25 @@ export function WakeButton() {
     };
   }, []);
   return (
-    <>
-      <button
-        type="button"
-        class={`hud-icon ${active ? 'is-active' : ''}`}
-        disabled={!supported}
-        title={t(supported ? 'hud.wake' : 'hud.wakeUnsupported')}
-        aria-label={t(supported ? 'hud.wake' : 'hud.wakeUnsupported')}
-        aria-pressed={active}
-        onClick={() => {
-          wanted.current = !wanted.current;
-          if (wanted.current) void acquire();
-          else {
-            sequence.current++;
-            void lock.current?.release();
-            setActive(false);
-            setFailed(false);
-          }
-        }}
-      >
-        <Icon name="sun" />
-      </button>
-      {failed && (
-        <span class="visually-hidden" role="status">
-          {t('hud.wakeFailed')}
-        </span>
-      )}
-    </>
+    <button
+      type="button"
+      class={`hud-icon ${active ? 'is-active' : ''}`}
+      disabled={!supported}
+      title={t(supported ? 'hud.wake' : 'hud.wakeUnsupported')}
+      aria-label={t(supported ? 'hud.wake' : 'hud.wakeUnsupported')}
+      aria-pressed={active}
+      onClick={() => {
+        wanted.current = !active;
+        if (wanted.current) void acquire();
+        else {
+          sequence.current++;
+          void lock.current?.release();
+          setActive(false);
+          onFailed(false);
+        }
+      }}
+    >
+      <Icon name="sun" />
+    </button>
   );
 }

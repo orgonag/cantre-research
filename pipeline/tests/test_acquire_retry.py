@@ -4,7 +4,7 @@ import hashlib
 import io
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -17,9 +17,10 @@ SHA = hashlib.sha256(PAYLOAD).hexdigest()
 
 
 class FakeResponse:
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, declared: int | None = None) -> None:
         self._buf = io.BytesIO(data)
-        self.headers = {"Content-Length": str(len(data)), "Last-Modified": "x"}
+        length = len(data) if declared is None else declared
+        self.headers = {"Content-Length": str(length), "Last-Modified": "x"}
 
     def read(self, n: int = -1) -> bytes:
         return self._buf.read(n)
@@ -94,8 +95,12 @@ def test_gives_up_after_max_attempts_with_backoff(tmp_path: Path) -> None:
     assert opener.calls == MAX_ATTEMPTS == 5 and sleeps == [1, 2, 4, 8]
 
 
-def test_connection_error_retries(tmp_path: Path) -> None:
-    opener = FlakyOpener([ConnectionResetError("reset")])
+@pytest.mark.parametrize(
+    "error",
+    [ConnectionResetError("reset"), URLError(TimeoutError("timed out"))],  # urllib wraps the second
+)
+def test_connection_error_retries(tmp_path: Path, error: OSError) -> None:
+    opener = FlakyOpener([error])
     sleeps: list[float] = []
     acquire(
         "sk",
@@ -123,6 +128,54 @@ def test_http_error_is_not_retried(tmp_path: Path) -> None:
         )
     assert exc.value.code == "DOWNLOAD_FAILED"
     assert opener.calls == 1 and sleeps == []
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+def test_a_busy_or_failing_server_is_asked_again(tmp_path: Path, status: int) -> None:
+    err = HTTPError("https://example.invalid/sk.zip", status, "busy", {}, None)  # type: ignore[arg-type]
+    opener = FlakyOpener([err])
+    sleeps: list[float] = []
+    rec, _ = acquire(
+        "sk",
+        cache_dir=tmp_path / "c",
+        sources_dir=tmp_path / "s",
+        record=True,
+        opener=opener,
+        sleep=sleeps.append,
+    )
+    assert rec.sha256 == SHA and opener.calls == 2 and sleeps == [1]
+
+
+def test_a_download_cut_short_is_fetched_again(tmp_path: Path) -> None:
+    responses = [FakeResponse(PAYLOAD[:-10], declared=len(PAYLOAD)), FakeResponse(PAYLOAD)]
+    sleeps: list[float] = []
+    rec, _ = acquire(
+        "sk",
+        cache_dir=tmp_path / "c",
+        sources_dir=tmp_path / "s",
+        record=True,
+        opener=lambda *_a, **_k: responses.pop(0),
+        sleep=sleeps.append,
+    )
+    assert rec.sha256 == SHA and responses == [] and sleeps == [1]
+
+
+def test_a_download_that_goes_past_the_limit_is_stopped_and_not_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("cantre_pipeline.acquire.MAX_DOWNLOAD_BYTES", len(PAYLOAD) - 1)
+    opener = FlakyOpener([])
+    with pytest.raises(PipelineError) as exc:
+        acquire(
+            "sk", cache_dir=tmp_path / "c", sources_dir=tmp_path / "s", record=True, opener=opener
+        )
+    assert exc.value.code == "DOWNLOAD_FAILED" and opener.calls == 1
+    assert list((tmp_path / "c").iterdir()) == []  # nothing is kept
+    monkeypatch.setattr("cantre_pipeline.acquire.MAX_DOWNLOAD_BYTES", len(PAYLOAD))
+    rec, _ = acquire(
+        "sk", cache_dir=tmp_path / "c", sources_dir=tmp_path / "s", record=True, opener=opener
+    )
+    assert rec.sha256 == SHA
 
 
 def test_hash_mismatch_is_never_retried(tmp_path: Path) -> None:

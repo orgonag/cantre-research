@@ -50,11 +50,29 @@ export function companyLabel(company: Company): string {
   return company.id === UNKNOWN_COMPANY ? t('company.unknown') : company.name;
 }
 
+/** The two large railways have a French name too. The source holds only the English one, so that is
+ * what the app shows, in both languages, but a search finds them by either. */
+const FRENCH_NAMES: Readonly<Record<string, string>> = {
+  CN: 'Canadien National',
+  CPR: 'Canadien Pacifique',
+};
+/** The words by which a search finds a company. */
+export const companyWords = (company: Company): string =>
+  `${companyLabel(company)} ${FRENCH_NAMES[company.id] ?? ''}`;
+
 export function companiesOf(operators: readonly string[]): Company[] {
   const rows = operators.length ? operators.map(companyOf) : [companyOf('')];
   return [...new Map(rows.map((c) => [c.id, c])).values()].sort((a, b) =>
     a.id.localeCompare(b.id, 'en'),
   );
+}
+
+/** Compact text for operator fields: the reporting mark, or the name of a railway without one.
+ * `A+B` is how the matcher joins the operators of one chain. */
+export function operatorMarks(operators: readonly string[]): string {
+  return companiesOf(operators.flatMap((o) => o.split('+')))
+    .map((c) => (aliases.has(c.id.toLowerCase()) ? c.id : companyLabel(c)))
+    .join(', ');
 }
 
 export function companyPaint(companies: readonly Company[]) {

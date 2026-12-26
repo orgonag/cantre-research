@@ -13,8 +13,8 @@ https://open.canada.ca/en/open-government-licence-canada
 
 Contains information licensed under the Open Government Licence – Canada.
 Confirm licence applicability and exclusions for each new resource; this licence
-does not clear private reference material or unrelated third-party data. No software
-licence is granted by this documentation repository pending owner rights review.
+does not clear private reference material or unrelated third-party data. CANTRE's own
+code is [MIT-licensed](../LICENSE); the data stay under each source's licence.
 
 ## Preserved local snapshot (not committed)
 
@@ -58,7 +58,9 @@ Keep unknown dates and accuracy unknown; do not substitute retrieval time.
 Validate schema, unique IDs, joins, missing units, qualifiers, multipart geometry,
 track connectivity, geometry density and mileage discontinuities. Preserve IDs and
 rejection reasons. Demonstrate deterministic bounded-corridor regeneration before
-scaling. No national download or private data upload is authorized by this plan.
+scaling. The [v1 spec](superpowers/specs/2026-10-23-cantre-v1-design.md) has since
+authorized the national download and build (milestone M4). Uploading private data is
+still not authorized.
 
 ## Future coverage
 
@@ -74,16 +76,19 @@ The October 19 comparison added bounded NARN GeoJSON and OSM XML extracts locall
 not national downloads. OSM retrieval was independent of TrackPilot. RAC geometry
 was not extracted because reuse rights remain unresolved. See SOURCE-COMPARISON.md.
 Raw snapshots, licence terms, hashes, retrieval timestamps and feature/source vintage
-must stay distinct and preserved. Regional browser delivery is a proposal described
-in IMPLEMENTATION.md; original shapefiles need not be served by the Mac mini.
+must stay distinct and preserved. The app downloads one national snapshot from GitHub
+Pages, which [replaced](../README.md#hosting-and-storage) the regional delivery proposed
+in IMPLEMENTATION.md. The original shapefiles are not served.
 Preserve full calculation geometry separately from simplified display tiles. Optional
 additional layer audits are in LAYERS.md; schema presence is not coverage evidence.
 
 ## SK SHP package (pipeline source)
 
 The M2 pipeline reads the English shapefile package, not the GML snapshot above. Provenance is
-recorded by `python -m cantre_pipeline acquire --province sk --record` in
-`pipeline/sources/sk.json`; verify mode (`acquire --province sk`) re-checks the bytes against it.
+recorded by `python -m cantre_pipeline acquire --source sk --record` in
+`pipeline/sources/sk.json`; verify mode (`acquire --source sk`) re-checks the bytes against it.
+Set up Python first, on macOS, Linux or Windows, as in the
+[pipeline README](../pipeline/README.md#run-it).
 
 - URL: https://ftp.maps.canada.ca/pub/nrcan_rncan/vector/geobase_nrwn_rfn/sk/nrwn_rfn_sk_shp_en.zip
 - Retrieved 2026-10-24T17:39:19Z. 3,239,574 bytes. `Last-Modified: Thu, 25 Jul 2019 00:03:12 GMT`.
@@ -136,8 +141,37 @@ were retrieved 2026-10-24:
   and `-1` on every record of the other five layers (7,660 CROSSING, 2,430 MARKERPOST, 256
   STATION, 4 STRUCTURE_0, 451 STRUCTURE_1). The catalogue uses `-1` as its unknown code for coded attributes; it does not
   define `-1` for `planimetricAccuracy`, so `-1` is read as unknown by that convention.
-- How v1 uses it: the value is shown as the source's stated accuracy (a CMAS in metres), never as
-  a confidence interval and never combined into an uncertainty (spec §6e).
+- How v1 uses it: the data carry the value (`geoAccuracyM`, a CMAS in metres), but the app does
+  not show it. It is the producer's stated accuracy, never a confidence interval and never combined
+  into an uncertainty (spec §6e).
+
+## Record dates
+
+Each NRWN record says when its geometry and its attributes were created and when they were last
+revised. The distribution formats document [listed above](#geoaccura) gives the names of the four
+fields in the shapefiles. The feature catalogue defines the dates (`CI_Date` and
+`CI_DateTypeCode`): the creation date is when the record came into existence, and the revision date
+is when it was last examined and improved or amended.
+
+| Shapefile field | Name in the document |
+|---|---|
+| `GEOCREDATE` | `geometryCreationDate` |
+| `GEOREVDATE` | `geometryRevisionDate` |
+| `ATTCREDATE` | `attributeCreationDate` |
+| `ATTREVDATE` | `attributeRevisionDate` |
+
+- They date the record. They do not say when the track was built or last surveyed.
+- Form, counted 2026-12-25 on every TRACK record of the 11 packages: the documents ask for
+  `YYYYMMDD`. The 1.0 packages follow that for the creation dates and leave the revision dates
+  blank. In the 2.0 packages most creation dates are `YYYYMM` or `YYYY`, and every revision date is
+  the year only. No value was damaged.
+- How the pipeline uses them: for each province, `trackRecordYears` in the manifest is the oldest
+  and the newest year in the four fields of all its TRACK records. In a 2.0 package the newest year
+  is the revision year of every record, whenever the record was created.
+- A value that is blank, `-1`, `None` or damaged does not count, and it is not repaired. A year
+  before 1979, where the time span of the product begins (specifications, section 2.4.4), or after
+  the download does not count either. When no value is left, the province has no
+  `trackRecordYears`.
 
 ## TC Grade Crossings Inventory (pipeline source)
 
@@ -156,8 +190,9 @@ post. Provenance is in `pipeline/sources/tc-gci.json`.
   `Railway Company`, `Latitude`, `Longitude`.
 - Join rule (plan Decision 7): a row joins an NRWN SK crossing when its stripped `TC Number`
   equals `TCID` (not `-1`), `Province` matches, `Spur Mile Point` is `-` or empty, the normalised
-  subdivision names agree (trailing `" - <word>"` operator suffix removed, case-folded, letters
-  a-z only), and `Mile` parses to 0 or more. Failures are audited, none silently:
+  subdivision names agree (trailing `" - <word>"` operator suffix removed, case-folded, accented
+  letters made plain, a French direction at the end turned into English, letters a-z only), and
+  `Mile` parses to 0 or more. Failures are audited, none silently:
   a crossing that is not usable as posted and whose row fails the join is rejected with
   `TC_SPUR_CROSSING`, `TC_SUBDIVISION_MISMATCH` or `TC_BAD_MILE`; a Posted crossing whose TC
   cross-check could not run (no usable `TCID`, no row of that number and province, or a row that

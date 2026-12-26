@@ -73,7 +73,8 @@ def test_three_segments_make_one_chain_with_continuous_s(tmp_path: Path) -> None
     assert all(b > a for a, b in zip(c.s_m, c.s_m[1:], strict=False))  # strictly increasing
     assert c.segment_ranges == {"a": (0, 2), "b": (2, 4), "c": (4, 6)}  # joins are shared
     assert c.pts[0] == P(0) and c.pts[-1] == P(3)
-    assert not c.cycle and c.operators == ("CN",) and c.sub_nid == "S1" and c.sub_name == "Alpha"
+    assert not c.cycle and c.operators == ("Canadian National",)
+    assert (c.sub_nid, c.sub_name) == ("S1", "Alpha")
     assert c.id == "ch_" + hashlib.sha256(b"a\nb\nc").hexdigest()[:16]
     assert cs.unchained == () and cs.audit == ()
 
@@ -237,7 +238,7 @@ def test_junction_types_are_mapped_and_off_network_junctions_audited(tmp_path: P
 
 def test_several_junctions_on_one_node_pick_a_deterministic_label(tmp_path: Path) -> None:
     fx = line3(tmp_path)
-    fx.junction("j1", P(1), "Switch")
+    fx.junction("j1", P(1), "Administrative")
     fx.junction("j2", P(1), "Diamond")
     fx.junction("j3", P(2), "Switch")
     fx.junction("j4", P(2), "End")
@@ -280,12 +281,16 @@ def test_chains_are_sorted_and_s_is_from_quantised_pts(tmp_path: Path) -> None:
         assert list(c.s_m) == cumulative_lengths_m(c.pts)
 
 
-def test_operators_are_the_sorted_distinct_markers(tmp_path: Path) -> None:
+def test_operators_are_the_sorted_distinct_full_names(tmp_path: Path) -> None:
     fx = NrwnFixture(tmp_path)
-    seg(fx, "a", P(0), P(1), op="CP")
-    seg(fx, "b", P(1), P(2), op="CN")
-    seg(fx, "c", P(2), P(3), op="CP")
-    assert build_chains(load(fx), CFG).chains[0].operators == ("CN", "CP")
+    seg(fx, "a", P(0), P(1), op="Canadian Pacific")
+    seg(fx, "b", P(1), P(2), op="Thunder Rail")
+    seg(fx, "c", P(2), P(3), op="Canadian Pacific")
+    fx.track("siding", [P(0, 5), P(1, 5)], cls="Siding", op="Canadian Pacific")
+    cs = build_chains(load(fx), CFG)
+    assert cs.chains[0].operators == ("Canadian Pacific", "Thunder Rail")
+    # The siding uses the same words, so the matcher can group it with the main line beside it.
+    assert cs.unchained[0].operator_name in cs.chains[0].operators
 
 
 def test_empty_network_gives_no_chains(tmp_path: Path) -> None:

@@ -1,5 +1,9 @@
 # Additional public layers — evidence and proposed audits
 
+> [!NOTE]
+> **Since 2026-10-25** the app can show NRWN crossings, bridges, tunnels, culverts, stations
+> and diamonds. This page stays as the earlier proposal.
+
 The [official NRWN catalogue](https://open.canada.ca/data/dataset/ac26807e-a1e8-49fa-87bf-451175a859b8)
 describes Track Segment, Railway Crossing, Railway Station, Marker Post, Junction and
 Railway Structure layers. The related [CanVec 50K transport schema](https://download-telecharger.services.geo.ca/pub/nrcan_rncan/vector/canvec/doc/CanVec_Catalogue_50K_Transport/SRDB_EXPL_ESSIM_50K_Transport-sd-en.html)

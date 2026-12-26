@@ -6,7 +6,8 @@ import { BasemapSwitch } from './BasemapSwitch.js';
  * Settings: distance units, language and the basemap (with its notice, D2). The component holds
  * no state of its own. Every change goes to the app, which merges it into the latest settings
  * and saves the whole object. A language change shows at once because the app re-renders every
- * screen with the new language. Nothing but these three values is stored (spec section 9).
+ * screen with the new language. The stored object also holds the two choices made in Layers (asset
+ * kinds and company); nothing else is stored (spec section 9).
  */
 export function Settings(props: {
   readonly settings: SettingsValue;

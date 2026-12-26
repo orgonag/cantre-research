@@ -21,7 +21,8 @@ It contains no NRWN data. ``<dir>`` is the dataset version with ``+`` replaced b
 the data client accepts only ``A-Z a-z 0-9 . _ -`` in a manifest path.
 
 Usage, from the repository root: ``python pipeline/scripts/make_e2e_fixture.py [OUT_DIR]``.
-Without ``OUT_DIR`` the committed ``app/e2e/fixtures`` directory is replaced.
+Without ``OUT_DIR`` the committed ``app/e2e/fixtures`` directory is replaced. An ``OUT_DIR`` that
+already holds something is refused, because writing replaces the whole folder.
 """
 
 import shutil
@@ -67,6 +68,9 @@ def build_next(root: Path) -> tuple[Path, bytes]:
 def main(argv: list[str]) -> int:
     """Write the fixture tree and print what it holds."""
     out = Path(argv[1]) if len(argv) > 1 else DEFAULT_OUT
+    if len(argv) > 1 and out.is_dir() and any(out.iterdir()):
+        print(f"{out} is not empty; name a new folder", file=sys.stderr)
+        return 2
     if out.exists():
         shutil.rmtree(out)
     data_dir = out / "data"

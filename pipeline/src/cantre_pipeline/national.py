@@ -18,10 +18,11 @@ The stages, in order:
    Both data files must be at most :data:`MAX_FILE_BYTES` (the GitHub Pages per-file limit), else
    the build stops with ``SIZE_GATE`` and writes none of the three.
 
-``snapshotDate`` (``YYYY-MM-DD``) names the vintage of the data. It is the UTC date of the latest
-``retrievedUtc`` among the source records the build used, or the date given to the caller. It is
-never the wall clock, so the same inputs always give the same bytes and the date changes only when
-a source is deliberately re-acquired (decision D8).
+``snapshotDate`` (``YYYY-MM-DD``) names the day of the download, not the age of the records, which
+is in each province's ``trackRecordYears``. It is the UTC date of the latest ``retrievedUtc`` among
+the source records the build used, or the date given to the caller. It is never the wall clock, so
+the same inputs always give the same bytes and the date changes only when a source is deliberately
+re-acquired (decision D8).
 """
 
 import re

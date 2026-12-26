@@ -56,6 +56,52 @@ describe('findCandidates', () => {
     expect(c?.trackClass).toBe('Main');
   });
 
+  /** A chain through points given in metres east and north of the origin. */
+  const chainThrough = (id: string, pts: readonly (readonly [east: number, north: number])[]) => {
+    const line = pts.map(([x, y]) => fromLocalM(ORIGIN, { x, y }, ORIGIN.lat));
+    const cumulativeM = cumulativeLengthsM(line);
+    return {
+      ...straightChain(id, ORIGIN, 0, 100),
+      pts: line,
+      sM: Float64Array.from(cumulativeM),
+      cumulativeM,
+    };
+  };
+
+  it('a fix outside a bend, where neither leg has it alongside, is projected on the corner', () => {
+    const bend = chainThrough('bend', [
+      [0, 0],
+      [500, 0],
+      [1000, 20],
+    ]);
+    const cands = findCandidates(network({ chains: [bend] }), fixAt(500.1, -5), MATCH_CONFIG);
+    expect(cands).toHaveLength(1);
+    expect(cands[0]?.s).toBeCloseTo(500, 1);
+    expect(cands[0]?.residualM).toBeCloseTo(5, 1);
+  });
+
+  it('a fix just before the start of a chain is projected on its first point', () => {
+    const chain = straightChain('c', ORIGIN, 0, 1000, { bearingDeg: 90 });
+    const cands = findCandidates(network({ chains: [chain] }), fixAt(-20, 0), MATCH_CONFIG);
+    expect(cands).toHaveLength(1);
+    expect(cands[0]?.s).toBeCloseTo(0, 6);
+  });
+
+  it('a fix past the end gets the stored position of the last point, not a sum that rounds', () => {
+    // The last reference point can sit exactly there; a position one rounding step past it would
+    // be outside every interval and lose its milepost.
+    const chain = {
+      ...chainThrough('end', [
+        [0, 0],
+        [44.62, 0],
+        [116.397, 0],
+      ]),
+      sM: Float64Array.of(0, 44.62, 116.397),
+    };
+    const cands = findCandidates(network({ chains: [chain] }), fixAt(120, 0), MATCH_CONFIG);
+    expect(cands[0]?.s).toBe(116.397);
+  });
+
   it('s is absolute along the chain: sM[0] plus the along distance', () => {
     const chain = straightChain('c', ORIGIN, 1000, 3000, { bearingDeg: 90 });
     const cands = findCandidates(network({ chains: [chain] }), fixAt(1500, 10), MATCH_CONFIG);

@@ -44,3 +44,32 @@ export function visibleAssets(
     .slice(0, 100)
     .map((x) => x.a);
 }
+
+/**
+ * The id of the drawn marker nearest to a tap, or null. `px` gives the distance in CSS pixels
+ * from the tap to a [lon, lat]; the lower id wins a tie. It uses the position each marker carries:
+ * looking the asset up in the national list (64,000 of them) for every comparison took up to 2 s
+ * in a busy yard at a phone's speed.
+ */
+export function nearestMarker(
+  markers: readonly {
+    readonly properties: Readonly<Record<string, unknown>>;
+    readonly geometry: { readonly type: string; readonly coordinates?: unknown };
+  }[],
+  px: (at: [number, number]) => number,
+): string | null {
+  let best: { id: string; distance: number } | null = null;
+  for (const { properties, geometry } of markers) {
+    const id = properties['id'];
+    if (typeof id !== 'string' || geometry.type !== 'Point') continue;
+    const distance = px(geometry.coordinates as [number, number]);
+    if (
+      best === null ||
+      distance < best.distance ||
+      (distance === best.distance && id.localeCompare(best.id) < 0)
+    ) {
+      best = { id, distance };
+    }
+  }
+  return best?.id ?? null;
+}

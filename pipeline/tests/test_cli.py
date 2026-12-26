@@ -118,10 +118,11 @@ def test_cli_build_fails_with_hash_mismatch_when_the_cached_tc_copy_differs(
     assert not out.exists()  # nothing is built from a source that fails its hash
 
 
+@pytest.mark.parametrize("province", ["zz", "tc-gci"])  # tc-gci is a source, not a province
 def test_cli_build_unknown_province_is_a_pipeline_error(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], province: str
 ) -> None:
-    code, _ = run_build(tmp_path, province="zz")
+    code, _ = run_build(tmp_path, province=province)
     assert code == 2
     assert "UNKNOWN_PROVINCE" in capsys.readouterr().err
 

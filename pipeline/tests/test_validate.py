@@ -1,14 +1,15 @@
 """Tests for cantre_pipeline.validate, model and audit: records to dataclasses, audit lines."""
 
 import json
+import re
 from collections import Counter
 from dataclasses import FrozenInstanceError
 from pathlib import Path
-from typing import get_args
+from typing import Any, get_args
 
 import pytest
 
-from cantre_pipeline.audit import AuditReason, AuditRecord, write_audit_jsonl
+from cantre_pipeline.audit import AUDIT_REASONS, AuditReason, AuditRecord, write_audit_jsonl
 from cantre_pipeline.config import PipelineConfig
 from cantre_pipeline.errors import PipelineError
 from cantre_pipeline.geodesy import LatLon
@@ -43,6 +44,13 @@ def test_reason_set_is_the_closed_set_of_35() -> None:
     } <= reasons
 
 
+def test_the_guide_lists_every_audit_reason_exactly_once() -> None:
+    guide = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    section = guide.split("\n## Audit reasons\n")[1].split("\n## ")[0]
+    rows = [line for line in section.splitlines() if line.startswith("|")]
+    assert sorted(re.findall(r"`([A-Z_]+)`", "\n".join(rows))) == sorted(AUDIT_REASONS)
+
+
 def test_valid_package_maps_to_dataclasses(tmp_path: Path) -> None:
     fx = NrwnFixture(tmp_path)
     fx.track("SEG1", [A, B, C], nid="T1", op="CP", geoaccura=10, track_name="Line")
@@ -59,7 +67,7 @@ def test_valid_package_maps_to_dataclasses(tmp_path: Path) -> None:
     assert (seg.key, seg.nid, seg.segid) == ("SEG1", "T1", "SEG1")
     assert (seg.track_class, seg.status, seg.use_type) == ("Main", "Operational", "Freight")
     assert (seg.sub_nid, seg.sub_name) == ("S1", "Alpha")
-    assert (seg.operator_mk, seg.operator_name, seg.owner) == ("CP", "CP", "Owner")
+    assert (seg.operator_name, seg.owner) == ("CP", "Owner")
     assert seg.track_name == "Line"
     assert seg.geo_accuracy_m == 10
     assert seg.pts == (A, B, C)
@@ -113,6 +121,26 @@ def test_geo_accuracy_sentinel_is_none(tmp_path: Path) -> None:
     fx = NrwnFixture(tmp_path)
     fx.track("S", [A, B], geoaccura=-1)
     assert _load(fx).segments[0].geo_accuracy_m is None
+
+
+def test_track_record_years_come_from_all_four_dates(tmp_path: Path) -> None:
+    """A record's geometry and its attributes each have a creation and a revision date."""
+    fx = NrwnFixture(tmp_path)
+    fx.track("S1", [A, B], attrs={"GEOCREDATE": "20130517", "GEOREVDATE": "201506"})
+    fx.track("S2", [B, C], attrs={"ATTCREDATE": "2012", "ATTREVDATE": "2016"})
+    fx.track("S3", [A, C], attrs={"GEOCREDATE": "201305", "GEOREVDATE": "", "ATTREVDATE": "-1"})
+    assert _load(fx).track_record_years == (2012, 2013, 2015, 2016)
+
+
+def test_track_records_without_a_usable_date_have_no_years(tmp_path: Path) -> None:
+    fx = NrwnFixture(tmp_path)
+    fx.track("S1", [A, B], attrs={"GEOCREDATE": "", "GEOREVDATE": "-1", "ATTCREDATE": "201399"})
+    assert _load(fx).track_record_years == ()
+    # A package that lacks the columns is not refused: the dates are only shown.
+    fx.drop_fields = {
+        ("TRACK", f) for f in ("GEOCREDATE", "GEOREVDATE", "ATTCREDATE", "ATTREVDATE")
+    }
+    assert _load(fx).track_record_years == ()
 
 
 def test_duplicate_segid_is_suffixed_and_audited(tmp_path: Path) -> None:
@@ -202,6 +230,65 @@ def test_null_and_multipart_geometry_are_audited(tmp_path: Path) -> None:
         ("STRUCTURE_1", "BN", "NULL_GEOMETRY", "rejected"),
         ("STRUCTURE_1", "BM", "MULTIPART_GEOMETRY", "rejected"),
     }
+
+
+def test_codes_used_in_the_national_packages_are_known(tmp_path: Path) -> None:
+    fx = NrwnFixture(tmp_path)
+    fx.track("F", [A, B], cls="Ferry Route")
+    fx.track("U", [A, B], status="Under Construction")
+    fx.bridge("M", [A, B], "F", kind="Bridge Moveable")
+    fx.bridge("S", [A, B], "F", kind="Snowshed")
+    fx.crossing("X", A, "F", qualifier="None")
+    assert _load(fx).audit == ()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("TRACKCLASS", "Mainline"),
+        ("STATUS", "Active"),
+        ("SUB1DISTY", "posted"),
+        ("SUB1UNITDI", "Miles"),
+        ("STRUCTYPE", "BRIDGE"),
+        ("TRAJUNCTYP", "DIAMOND"),
+    ],
+)
+def test_a_reworded_code_stops_the_build(tmp_path: Path, field: str, value: str) -> None:
+    # If the publisher rewords one of these, every record using it silently stops counting: no main
+    # line is chained, no crossing gives a milepost, or the bridges and diamonds disappear.
+    fx = NrwnFixture(tmp_path)
+    track: dict[str, Any] = {"TRACKCLASS": {"cls": value}, "STATUS": {"status": value}}.get(
+        field, {}
+    )
+    point: dict[str, Any] = {"SUB1DISTY": {"qualifier": value}, "SUB1UNITDI": {"unit": value}}.get(
+        field, {}
+    )
+    for i in range(6):
+        fx.track(f"T{i}", [A, B], **track)
+        fx.crossing(f"X{i}", A, f"T{i}", mp=1.0, **point)
+        fx.bridge(f"B{i}", [A, B], f"T{i}", kind=value if field == "STRUCTYPE" else "Bridge")
+        fx.junction(f"J{i}", A, value if field == "TRAJUNCTYP" else "Diamond")
+    with pytest.raises(PipelineError) as e:
+        _load(fx)
+    assert e.value.code == "SCHEMA_DRIFT"
+    assert field in str(e.value) and repr(value) in str(e.value)
+
+
+@pytest.mark.parametrize(("odd", "stops"), [(4, False), (5, True)])
+def test_a_rare_code_counts_too_and_a_few_odd_records_do_not_stop_the_build(
+    tmp_path: Path, odd: int, stops: bool
+) -> None:
+    # Of the real junctions 0.1 to 0.5 % are diamonds, 9 to 41 in a province that has any. A limit
+    # as a share of the layer would not notice that all of them are gone.
+    fx = NrwnFixture(tmp_path)
+    fx.track("T", [A, B])
+    for i in range(1000):
+        fx.junction(f"J{i}", A, "DIAMOND" if i < odd else "Switch")
+    if stops:
+        with pytest.raises(PipelineError, match="5 of 1000 records have an unknown TRAJUNCTYP"):
+            _load(fx)
+    else:
+        assert len(_load(fx).junctions) == 1000
 
 
 def test_unknown_domain_values_pass_through_with_info_audit(tmp_path: Path) -> None:
@@ -314,6 +401,7 @@ def test_loads_real_sk_network_and_accounts_for_every_record() -> None:
     assert len(net.crossings) + rejected["CROSSING"] == 7660
     assert len(net.junctions) + rejected["JUNCTION"] == 5163
     assert len({s.key for s in net.segments}) == len(net.segments)  # keys are unique
+    assert net.track_record_years == (2013, 2015)
     assert sum(1 for a in net.audit if a.reason == "DUPLICATE_SEGID") == 1
 
 

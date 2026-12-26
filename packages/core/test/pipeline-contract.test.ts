@@ -20,6 +20,7 @@ import type { Anchor, AnchorSource, AnchorTier } from '../src/index.js';
 type ChainPiece = {
   readonly id: string;
   readonly vertexStart: number;
+  readonly operators: readonly string[];
   readonly latE6: readonly number[];
   readonly lonE6: readonly number[];
   readonly sMm: readonly number[];
@@ -50,7 +51,12 @@ type TileAsset = {
   readonly lonE6: readonly number[];
   readonly positions: readonly Position[];
 };
-type TileSegment = { readonly latE6: readonly number[]; readonly lonE6: readonly number[] };
+type TileSegment = {
+  readonly chainId: string | null;
+  readonly operator: string;
+  readonly latE6: readonly number[];
+  readonly lonE6: readonly number[];
+};
 type Tile = {
   readonly key: string;
   readonly chains: readonly ChainPiece[];
@@ -136,6 +142,15 @@ describe('pipeline tiles read by @cantre/core', () => {
       }
     }
     expect(count).toBeGreaterThan(5);
+  });
+
+  it('names an operator the same way on a chain and on a siding beside it', () => {
+    // The matcher treats candidates of one subdivision with different operator text as different
+    // routes, so two spellings would make a line and its own siding look ambiguous.
+    const onChains = new Set(tiles.flatMap((t) => t.chains.flatMap((c) => c.operators)));
+    const loose = tiles.flatMap((t) => t.segments.filter((s) => s.chainId === null));
+    expect(loose.length).toBeGreaterThan(0);
+    for (const s of loose) expect(onChains).toContain(s.operator);
   });
 
   it('includes an interval whose milepost decreases along the chain', () => {

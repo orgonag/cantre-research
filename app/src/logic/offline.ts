@@ -13,6 +13,7 @@ import type {
   Manifest,
 } from '@cantre/data-client';
 import type { Lang, MessageKey } from '../i18n/index.js';
+import type { AppSaved } from './appUpdate.js';
 import { errorCode } from './errorCode.js';
 
 /**
@@ -51,12 +52,31 @@ export function formatMegabytes(bytes: number, lang: Lang): string {
 }
 
 /**
- * True when the manifest names a different dataset version from the installed one (D8: "Update
- * data"). With nothing installed there is nothing to update: that is the first-run download.
- * The dataset version identifies the build, so equal versions are never offered again.
+ * True when the manifest names a different build from the installed one (D8: "Update data"):
+ * another dataset version, or other files under the same version. With nothing installed there is
+ * nothing to update: that is the first-run download.
  */
 export function updateAvailable(installed: InstalledSnapshot | null, remote: Manifest): boolean {
-  return installed !== null && installed.datasetVersion !== remote.datasetVersion;
+  return (
+    installed !== null &&
+    (installed.datasetVersion !== remote.datasetVersion ||
+      installed.sha256.snapshot !== remote.snapshot.sha256 ||
+      installed.sha256.assetDetails !== remote.assetDetails.sha256)
+  );
+}
+
+/**
+ * The saved copy, with the years of its track records. The app of the release before saved a build
+ * without them. The server's manifest has them, when it is still about that build.
+ */
+export function withRecordYears(
+  installed: InstalledSnapshot | null,
+  latest: Manifest | null,
+): InstalledSnapshot | null {
+  const trackRecordYears = latest?.trackRecordYears;
+  return installed && trackRecordYears && !updateAvailable(installed, latest)
+    ? { ...installed, trackRecordYears }
+    : installed;
 }
 
 /** What the device holds, for the Offline data screen. */
@@ -66,27 +86,111 @@ export type StoredData =
   | { readonly kind: 'damaged'; readonly code: string };
 
 /**
- * What to tell the user about the stored data. A failed start-up load (`damagedCode`) wins over
- * everything: the copy is there but cannot be used, so the screen must say so, offer Remove and a
- * fresh download, and never say "no data" or "latest". Otherwise installed or none.
+ * What to tell the user about the stored data. A copy that was found but could not be used
+ * (`rejected`, the reason's code) wins over everything: the screen must say so, offer Remove and a
+ * fresh download, and never say "no data" or "latest". Otherwise installed or none. A download
+ * that failed says nothing about the stored copy, so it does not belong here.
  */
 export function storedData(
   installed: InstalledSnapshot | null,
-  damagedCode: string | null,
+  rejected: string | null,
 ): StoredData {
-  if (damagedCode !== null) {
-    return { kind: 'damaged', code: damagedCode };
+  if (rejected !== null) {
+    return { kind: 'damaged', code: rejected };
   }
   return installed === null ? { kind: 'none' } : { kind: 'installed' };
+}
+
+/** Everything the main screen needs to know about the data to say one thing about it. */
+export type DataSituation = {
+  /** `removed`: the user took the data off the device, and nothing has been loaded since. */
+  readonly phase: 'loading' | 'ready' | 'unavailable' | 'removed';
+  /** Why the start-up load failed, when it did. */
+  readonly code: string | null;
+  /** Why a stored copy could not be used, when one was found. */
+  readonly rejected: string | null;
+  readonly details: 'pending' | 'ready' | 'failed';
+  readonly installed: InstalledSnapshot | null;
+  /** The build on the server, once it has been asked. */
+  readonly latest: Manifest | null;
+  /** Whether the app itself opens without a connection. The data alone is of no use there. */
+  readonly app: AppSaved;
+  /** The topics of the notices that the user has put off for this visit. */
+  readonly putOff: readonly string[];
+};
+
+/** A notice that the user can put off for this visit, by its topic. */
+type DismissibleNotice = {
+  readonly kind:
+    /** Everything loaded, but the browser did not keep the data, or not the app itself. */
+    'notSaved' | 'newer';
+  /** Another newer build is another topic. */
+  readonly topic: string;
+};
+
+export type DataNotice =
+  | DismissibleNotice
+  | { readonly kind: 'failed'; readonly code: string; readonly rejected: string | null }
+  | {
+      readonly kind:
+        | 'loading'
+        | 'removed'
+        /** The tracks are in use; the asset details are still on their way. */
+        | 'details'
+        /** The asset details failed, so nothing has been saved. */
+        | 'incomplete';
+    };
+
+/**
+ * The one thing the main screen says about the data, or null when there is nothing to say. A
+ * notice that was put off gives way to the next one.
+ */
+export function dataNotice(s: DataSituation): DataNotice | null {
+  switch (s.phase) {
+    case 'loading':
+    case 'removed':
+      return { kind: s.phase };
+    case 'unavailable':
+      return { kind: 'failed', code: s.code ?? 'UNEXPECTED', rejected: s.rejected };
+    case 'ready': {
+      if (s.details !== 'ready') {
+        return { kind: s.details === 'pending' ? 'details' : 'incomplete' };
+      }
+      const notices: DismissibleNotice[] = [];
+      if (s.installed === null || s.app === 'failed' || s.app === 'unavailable') {
+        notices.push({ kind: 'notSaved', topic: 'notSaved' });
+      }
+      if (s.latest !== null && updateAvailable(s.installed, s.latest)) {
+        notices.push({ kind: 'newer', topic: s.latest.snapshot.sha256 });
+      }
+      return notices.find(({ topic }) => !s.putOff.includes(topic)) ?? null;
+    }
+  }
+}
+
+/** Longest wait between two automatic retries, 5 minutes in ms. */
+const MAX_RETRY_MS = 300_000;
+
+/**
+ * How long the app waits before it asks again by itself (asset details, basemap tiles, its own
+ * files for offline use), in ms: 5 s after the first failure, twice as long after each further
+ * one, at most 5 minutes. A return of the connection or of the user to the page does not wait for
+ * it. After a return the failures are counted from 0 again, because the first attempt often comes
+ * before the connection works.
+ */
+export function retryDelayMs(failures: number): number {
+  return Math.min(5_000 * 2 ** (failures - 1), MAX_RETRY_MS);
 }
 
 /** Codes the app has a message for: the data client's, an undecodable snapshot, and a fallback. */
 const SHOWN_CODES = [
   'MANIFEST_INVALID',
   'FETCH_FAILED',
+  'STORAGE_FAILED',
   'HASH_MISMATCH',
   'NOT_INSTALLED',
   'UNSUPPORTED_FORMAT',
+  'UNSUPPORTED_BROWSER',
   'INVALID_SNAPSHOT',
 ] as const;
 
@@ -96,6 +200,20 @@ export function errorMessageKey(code: string): MessageKey {
     ? (`error.${code}` as MessageKey)
     : 'error.UNEXPECTED';
 }
+
+/** The button that can help after a failure: the newer app, another try, or none. */
+export const remedyFor = (code: string): 'updateApp' | 'retry' | 'none' =>
+  code === 'UNSUPPORTED_FORMAT' ? 'updateApp' : code === 'UNSUPPORTED_BROWSER' ? 'none' : 'retry';
+
+/**
+ * True in a browser that can read the data but not lay out the app. The heights on the main
+ * screen are measured in `dvh`, the part of the window that the browser's own bars leave free.
+ * Chrome and Edge know the unit from version 108 (Android 6 ends at 106). Safari and Firefox knew
+ * it before they could decompress the data, which the data client checks.
+ */
+export const cannotLayOut = (
+  css: { supports(property: string, value: string): boolean } = CSS,
+): boolean => !css.supports('height', '1dvh');
 
 /**
  * Where a download stands. `error` carries a code, never a message, so the text is catalogued.

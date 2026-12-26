@@ -1,5 +1,10 @@
 # M4 National App and Public Site Implementation Plan
 
+> [!NOTE]
+> **Completed.** Merged in PR #11 and live on 2026-10-25 (Saskatchewan time). This page is a
+> record: do not execute it, even where a box is unticked. [CORE-RAILHUD.md](../../CORE-RAILHUD.md)
+> describes the app as it is now.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Put a working CANTRE web app online for all of Canada. A person opens it on a

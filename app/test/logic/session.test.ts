@@ -22,7 +22,7 @@ const lockedChain = { kind: 'chain', chainId: 'C1' } as const;
 describe('createSession', () => {
   it('starts with no fix, no lock and no update notice', () => {
     const s = createSession(emptyNet('v1'), 'v1');
-    expect(s.state.datasetVersion).toBe('v1');
+    expect(s.state.build).toBe('v1');
     expect(s.state.lock).toBeNull();
     expect(s.state.lockClearedByUpdate).toBe(false);
     expect(s.result(T0).status).toBe('NO_FIX');
@@ -90,7 +90,7 @@ describe('createSession', () => {
     expect(s.state.lock).toBeNull();
   });
 
-  it('keeps all state when the same dataset version is replaced (P7)', () => {
+  it('keeps all state when the same build is loaded again (P7)', () => {
     const s = createSession(emptyNet('v1'), 'v1');
     s.dispatch({ type: 'fix', fix: fix(T0) });
     s.lock(lockedChain);
@@ -100,14 +100,14 @@ describe('createSession', () => {
     expect(s.state.lastFix).not.toBeNull();
   });
 
-  it('clears the lock visibly when the dataset version changes (Review Focus 5)', () => {
+  it('clears the lock visibly when the data changes (Review Focus 5)', () => {
     const s = createSession(emptyNet('v1'), 'v1');
     s.dispatch({ type: 'fix', fix: fix(T0) });
     s.lock(lockedChain);
     s.replaceNetwork(emptyNet('v2'), 'v2');
     expect(s.state.lock).toBeNull();
     expect(s.state.lockClearedByUpdate).toBe(true);
-    expect(s.state.datasetVersion).toBe('v2');
+    expect(s.state.build).toBe('v2');
     expect(s.state.lastFix).toBeNull();
     expect(s.result(T0).datasetVersion).toBe('v2');
     // The notice goes when the user makes a new choice.
@@ -115,7 +115,7 @@ describe('createSession', () => {
     expect(s.state.lockClearedByUpdate).toBe(false);
   });
 
-  it('starts fresh on a new version without a notice when no lock was set', () => {
+  it('starts fresh on new data without a notice when no lock was set', () => {
     const s = createSession(emptyNet('v1'), 'v1');
     s.dispatch({ type: 'fix', fix: fix(T0) });
     s.replaceNetwork(emptyNet('v2'), 'v2');
@@ -131,7 +131,7 @@ describe('createSession', () => {
     expect(s.state.lockClearedByUpdate).toBe(false);
   });
 
-  it('keeps a pending "lock cleared" notice through a second version change (until dismissed)', () => {
+  it('keeps a pending "lock cleared" notice through a second change (until dismissed)', () => {
     const s = createSession(emptyNet('v1'), 'v1');
     s.lock(lockedChain);
     s.replaceNetwork(emptyNet('v2'), 'v2');

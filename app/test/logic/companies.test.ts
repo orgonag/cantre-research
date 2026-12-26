@@ -8,6 +8,7 @@ import {
   companyLabel,
   companyOf,
   companyPaint,
+  operatorMarks,
   SHARED_COLOURS,
 } from '../../src/logic/companies.js';
 import { assetPoints, displayDataOf } from '../../src/logic/mapdata.js';
@@ -41,6 +42,17 @@ describe('reported railway companies', () => {
     expect(companyOf('New Independent Railway').name).toBe('New Independent Railway');
   });
 
+  it('reads the en dash in source names, and the control character older data had instead', () => {
+    // Data built before pipeline 0.2.0 decoded the source as Latin-1, so an installed copy can
+    // still hold U+0096 where the source has an en dash.
+    for (const dash of ['\u2013', '\u0096']) {
+      expect(companyOf(`GO Transit ${dash} Metrolinx`)).toEqual(companyOf('GO'));
+      expect(companyOf(`Capital Railway ${dash} O-Train`)).toEqual(companyOf('CR'));
+    }
+    expect(companyOf('GO').name).toBe('GO · GO Transit \u2013 Metrolinx');
+    expect(companyOf('CR').name).toBe('CR · Capital Railway \u2013 O-Train');
+  });
+
   it('keeps unknown explicit and provides names as well as stable company colours', () => {
     for (const missing of ['', 'Unknown', 'None', '-1'])
       expect(companyOf(missing).id).toBe('unknown');
@@ -50,6 +62,14 @@ describe('reported railway companies', () => {
     expect(companyLabel(companyOf(''))).toBe('Non consigné / inconnu');
     expect(companyOf('CN').light).not.toBe(companyOf('CPR').light);
     expect(companyOf('CN').dark).not.toBe(companyOf('CPR').dark);
+  });
+
+  it('uses the short mark in compact text, and the name of a railway that has no mark', () => {
+    // The data holds full names since pipeline 0.2.0 and marks before it; both read the same.
+    for (const text of ['CN', 'Canadian National']) expect(operatorMarks([text])).toBe('CN');
+    expect(operatorMarks(['Canadian Pacific+Canadian National'])).toBe('CN, CPR');
+    expect(operatorMarks(['New Independent Railway'])).toBe('New Independent Railway');
+    expect(operatorMarks(['Unknown'])).toBe('Not recorded / unknown');
   });
 
   it('does not turn multiple reported operators into a single company', () => {
@@ -132,12 +152,12 @@ describe('reported railway companies', () => {
   it('filters map-tap explanations without changing the calculation network or GPS inputs', () => {
     const network = net({ chains: [cn, cp] });
     const before = JSON.stringify(network);
-    expect(presentTap(network, ORIGIN).rows).toHaveLength(2);
-    const filtered = presentTap(network, ORIGIN, 'CPR').rows;
+    expect(presentTap(network, ORIGIN, 'mi').rows).toHaveLength(2);
+    const filtered = presentTap(network, ORIGIN, 'mi', 'CPR').rows;
     expect(filtered).toHaveLength(1);
     expect(filtered[0]?.company).toBe('CPR · Canadian Pacific');
     expect(filtered[0]?.subdivision).toBe('CP line');
-    expect(presentTap(network, ORIGIN, 'unknown').rows).toEqual([]);
+    expect(presentTap(network, ORIGIN, 'mi', 'unknown').rows).toEqual([]);
     expect(JSON.stringify(network)).toBe(before);
   });
 });

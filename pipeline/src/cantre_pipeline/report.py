@@ -125,10 +125,9 @@ def coverage_rows(
 
     ``qualified_posted`` (ruling R17, refines R3) are the ``posted``-tier anchors exactly as
     ``qualify_anchors`` returned them, before any interval step. ``calibrated_km_posted_only``
-    re-runs ``build_intervals`` on each chain with these alone, so it does not inherit a lower
-    tier's decision (for example a posted anchor dropped as an outlier because an unverified
-    anchor bridged it). ``None`` falls back to the posted subset of ``anchors``, which does
-    inherit those decisions. Units: km; percentages 0 to 100.
+    re-runs ``build_intervals`` on each chain with these alone, so a lower tier has no influence
+    on it, not even through a conflict cluster or a merged position. ``None`` falls back to the
+    posted subset of ``anchors``, which such effects can reach. Units: km; percentages 0 to 100.
     """
     by_key = {(a.chain_id, a.id): a for a in anchors}
     sub_of_chain = {c.id: c.sub_nid for c in chains.chains}

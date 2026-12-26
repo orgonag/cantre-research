@@ -4,24 +4,34 @@ Downloads, verifies, caches and loads the national CANTRE snapshot in the browse
 third-party dependencies; it uses `fetch`, Cache Storage, Web Crypto (`crypto.subtle`) and
 `DecompressionStream` from the browser, and `@cantre/core` for the decoder.
 
-Research code. The data are mostly 2016 vintage, not surveyed, and carry no safety guarantee.
+Research code. The data are not surveyed and carry no safety guarantee. The track records are from
+2012 to 2017, depending on the province.
 
 ## What it does
 
 | Export | Does |
 |---|---|
-| `ensureNetwork(baseUrl, env?, hooks?)` | tries intact compatible cached builds in order, then fetches online if necessary |
+| `ensureNetwork(baseUrl, env?, hooks?)` | tries intact compatible cached builds, the last one saved first, then fetches online if necessary |
 | `fetchNetwork(baseUrl, manifest, env?, hooks?)` | verifies and decodes the two files once, then attempts to save them for offline use |
 | `fetchManifest(baseUrl)` | GET `<baseUrl>/manifest.json`, checks it is a national `cantre.manifest/1` |
-| `downloadSnapshot(baseUrl, manifest, onProgress?)` | refuses a `snapshotFormat` it cannot decode, GETs the snapshot and the asset-details file, checks each size and SHA-256, decodes both, then stores both under `cantre-data-<datasetVersion>` and deletes older versions |
-| `installedSnapshot()` | `{ datasetVersion, snapshotDate, bytes }` of what is stored, or `null` (reads no data file) |
-| `loadNetwork()` | re-checks the stored hashes, gunzips, calls `networkFromSnapshot`; returns `{ net, details, datasetVersion, snapshotDate, attribution, gunzipMs, decodeMs, installed }` |
+| `downloadSnapshot(baseUrl, manifest, onProgress?)` | refuses a browser that cannot decompress the files and a `snapshotFormat` it cannot decode, GETs the snapshot and the asset-details file, checks each size and SHA-256, decodes both, then stores both under `cantre-data-<datasetVersion>` and deletes older versions |
+| `installedSnapshot()` | `{ datasetVersion, snapshotDate, bytes, packageVersions, trackRecordYears?, sha256 }` of what is stored, or `null` (reads no data file) |
+| `loadNetwork()` | re-checks the stored hashes, gunzips, calls `networkFromSnapshot`; returns `{ net, details, build, datasetVersion, snapshotDate, attribution, gunzipMs, decodeMs, installed }` |
 | `removeSnapshot()` | deletes every stored version |
-| `DataClientError` | codes `MANIFEST_INVALID`, `FETCH_FAILED`, `HASH_MISMATCH`, `NOT_INSTALLED`, `UNSUPPORTED_FORMAT` |
+| `stallGuard(caller?)` | watches one download: `signal` goes to the request, `progress()` is called whenever something has come, `end()` at the end. After 30 seconds without progress, or when the `AbortSignal` of the caller says so, it breaks the request off |
+| `DataClientError` | codes `MANIFEST_INVALID`, `FETCH_FAILED`, `STORAGE_FAILED` (the browser has no Cache Storage, or would not write or read a copy), `HASH_MISMATCH`, `NOT_INSTALLED`, `UNSUPPORTED_FORMAT`, `UNSUPPORTED_BROWSER` (no `DecompressionStream`, as in Safari before 16.4) |
 
-The loaded network's `installed` field identifies the verified snapshot in use, or
-`null` when the online session could not be saved. Network requests time out after
-30 seconds without progress. Each chunk of a data file restarts the timer.
+The loaded network's `build` is the SHA-256 of its snapshot file. It names the build exactly,
+while two builds could carry the same dataset version. The `installed` field identifies the
+verified snapshot in use, or is `null` when the online session could not be saved. Network requests
+time out after 30 seconds without progress, and each chunk of a data file restarts the timer. The
+app uses the same `stallGuard` for the map's own files and for the tiles of the basemap.
+
+`trackRecordYears` gives the oldest and the newest year of each province's track records, by
+province code. It is absent for data that an older pipeline built or an older app saved, and it
+leaves out a province whose records have no usable date. A malformed value in a downloaded
+manifest is refused (`MANIFEST_INVALID`). In a stored manifest only that value is ignored: nothing
+is calculated from the years, and refusing the copy would leave a user who is offline with no data.
 
 The optional environment `{ fetch, caches }` supplies test doubles for browser services.
 
@@ -38,12 +48,18 @@ same network object.
 If the details fail to download or validate after `onTracks`, the client calls
 `hooks.onDetailsFailed(retry)` once before the promise rejects. Callers can keep
 using the verified tracks in memory. Each `await retry()` requests only the details
-from the original manifest and repeats all checks on them. Run one retry at a time.
+from the original manifest and repeats all checks on them. If that fails and the server now
+has another build, `await retry(true)` loads that build from the start and calls
+`hooks.onTracks` again. That is a whole download, so pass `true` only when the user has asked
+for the retry. Run one retry at a time. An `AbortSignal` as the second argument breaks the request
+for the details off, and the promise then rejects. Details that had already arrived are still
+decoded and stored, and it resolves.
 Discard the retry function on success or when changing sessions so the compressed
 snapshot can be released. The client never installs a partial build.
 
 On a cache hit, `ensureNetwork` verifies both stored files and returns the complete
-result without invoking any callbacks.
+result without invoking these callbacks. When a stored copy cannot be used, it calls
+`hooks.onStoredRejected(code)` and goes on to the next copy or a download.
 
 ## Guarantees
 

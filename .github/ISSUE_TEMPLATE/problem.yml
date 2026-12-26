@@ -1,0 +1,33 @@
+name: Wrong milepost or another problem
+description: Tell us what CANTRE showed and what you expected.
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        This report is public. Leave out GPS traces, home addresses, and any railway data that is
+        private or belongs to an employer. For a security or privacy hole, use the
+        [security policy](https://github.com/orgonag/cantre-research/security/policy) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What did the app show, and what did you expect?
+      description: For a milepost, give the subdivision, the number shown and any warning with it.
+      placeholder: 'Example: Alpha Subdivision, MP 12.40 with no warning. The post there says 12.0.'
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: How do you know the right value?
+      description: A public source, or something anyone can see from a public place.
+  - type: input
+    id: versions
+    attributes:
+      label: App build and data version
+      description: >-
+        Filled in when you start from the app (Menu, About, Report a problem). An installed app can
+        keep an older build until every window is closed, so this matters.
+  - type: input
+    id: device
+    attributes:
+      label: Phone or computer, and browser

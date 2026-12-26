@@ -35,6 +35,11 @@ from cantre_pipeline.reader import read_tc_inventory  # noqa: E402
 from cantre_pipeline.validate import load_network  # noqa: E402
 
 
+def range_text(values: list[float]) -> str:
+    """``n=<count> min_m=<smallest> max_m=<largest>``, or ``n=0`` when there are none, metres."""
+    return f"n={len(values)} min_m={min(values)} max_m={max(values)}" if values else "n=0"
+
+
 def main(province: str) -> int:
     cfg = PipelineConfig()
     _, nrwn_dir = acquire(province, cache_dir=raw_dir(), sources_dir=SOURCES_DIR)
@@ -53,13 +58,14 @@ def main(province: str) -> int:
         print(
             f"{source}: qualified={int(n)} max_residual_m={worst} residual_above_zero={int(above)}"
         )
-    print(f"all: qualified={len(anchors)} max_residual_m={max(a.residual_m for a in anchors)}")
+    worst_anchor = max((a.residual_m for a in anchors), default=0.0)
+    print(f"all: qualified={len(anchors)} max_residual_m={worst_anchor}")
     too_far = [
         float(m.group(1))
         for r in audit
         if r.reason == "RESIDUAL_TOO_LARGE" and (m := re.search(r"residual ([0-9.]+) m", r.detail))
     ]
-    print(f"RESIDUAL_TOO_LARGE: n={len(too_far)} min_m={min(too_far)} max_m={max(too_far)}")
+    print(f"RESIDUAL_TOO_LARGE: {range_text(too_far)}")
     intervals: list[Interval] = []
     kept: list[QualifiedAnchor] = []
     for chain in chains.chains:

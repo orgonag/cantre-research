@@ -2,7 +2,7 @@ import type { NetworkAsset, NetworkView } from '@cantre/core';
 import type { AssetDetails } from '@cantre/data-client';
 import { getLang, t } from '../i18n/index.js';
 import { assetSource } from '../logic/present.js';
-import { featureFields, featureLocations } from '../logic/assetDetails.js';
+import { CODED, featureFields, featureLocations, kindText } from '../logic/assetDetails.js';
 import { assetCompanies } from '../logic/companies.js';
 import { CompanyLabel } from './CompanyLabel.js';
 
@@ -22,7 +22,7 @@ export function FeatureDetails(props: {
       <dl class="feature-facts">
         <div>
           <dt>{t('feature.assetType')}</dt>
-          <dd>{t(`asset.kind.${asset.kind}`)}</dd>
+          <dd>{kindText(asset, details)}</dd>
         </div>
         <div>
           <dt>{t('company.associated')}</dt>
@@ -44,7 +44,7 @@ export function FeatureDetails(props: {
               location.mileposts.map((mp) => (
                 <div key={`${mp.label}-${String(mp.value)}`}>
                   <dt>{mp.label}</dt>
-                  <dd>MP {number.format(mp.value)}</dd>
+                  <dd>{t('card.mp', { value: number.format(mp.value) })}</dd>
                 </div>
               ))
             ) : (
@@ -71,7 +71,10 @@ export function FeatureDetails(props: {
         {fields.map((field) => (
           <div key={field.key}>
             <dt>{field.label}</dt>
-            <dd>{field.value}</dd>
+            <dd>
+              <span lang={field.coded ? 'en' : undefined}>{field.value}</span>
+              {field.meaning !== null && <span class="muted"> · {field.meaning}</span>}
+            </dd>
           </div>
         ))}
         {asset.kind === 'crossing' && !fields.some((f) => f.key === 'TCID') && (
@@ -85,12 +88,8 @@ export function FeatureDetails(props: {
       <details class="feature-source">
         <summary>{t('feature.sourceRecord')}</summary>
         <p>
-          <a
-            href="https://open.canada.ca/data/en/dataset/ac26807e-a1e8-49fa-87bf-451175a859b8"
-            target="_blank"
-            rel="noreferrer"
-          >
-            National Railway Network (NRWN)
+          <a href={t('feature.sourceUrl')} target="_blank" rel="noreferrer">
+            {t('feature.sourceName')}
           </a>
         </p>
         <dl class="feature-facts">
@@ -110,7 +109,7 @@ export function FeatureDetails(props: {
               {source.attrs.map(([key, value]) => (
                 <div key={key}>
                   <dt>{key}</dt>
-                  <dd>{value}</dd>
+                  <dd lang={CODED.has(key) ? 'en' : undefined}>{value}</dd>
                 </div>
               ))}
             </dl>

@@ -122,6 +122,50 @@ def test_manifest_fields(built: tuple[Run, dict[str, bytes], dict[str, Any]]) ->
     assert [t["key"] for t in m["tiles"]] == sorted(tb)
 
 
+@pytest.mark.parametrize(
+    ("years", "expected"),
+    [
+        ((2013, 2014, 2016), {"oldest": 2013, "newest": 2016}),
+        ((2012,), {"oldest": 2012, "newest": 2012}),
+        ((2013, 2026, 2027), {"oldest": 2013, "newest": 2026}),  # SOURCE was downloaded in 2026
+        ((2105,), None),
+        ((), None),
+    ],
+)
+def test_manifest_gives_the_oldest_and_newest_year_of_the_track_records(
+    built: tuple[Run, dict[str, bytes], dict[str, Any]],
+    years: tuple[int, ...],
+    expected: dict[str, int] | None,
+) -> None:
+    """No record is younger than the package that holds it, so a later year is a typing error."""
+    r, tb, _ = built
+    totals = {"sk": replace(totals_for(r.tiles)["sk"], track_record_years=years)}
+    m = build_manifest([SOURCE], tb, totals, CFG)
+    assert m["provinces"]["sk"].get("trackRecordYears") == expected
+    assert ("trackRecordYears" in m["provinces"]["sk"]) == (expected is not None)
+    validator("manifest.schema.json").validate(m)
+
+
+def test_schema_rejects_malformed_record_years(
+    built: tuple[Run, dict[str, bytes], dict[str, Any]],
+) -> None:
+    _, _, manifest = built
+    mv = validator("manifest.schema.json")
+    for bad in (
+        {},
+        {"oldest": 2013},
+        {"oldest": "2013", "newest": 2015},
+        {"oldest": 2013, "newest": 2015.5},
+        {"oldest": 2013, "newest": -1},
+        {"oldest": 2013, "newest": 2015, "median": 2014},
+        2013,
+        None,
+    ):
+        broken = json.loads(json.dumps(manifest))
+        broken["provinces"]["sk"]["trackRecordYears"] = bad
+        assert not mv.is_valid(broken), bad
+
+
 def test_manifest_hashes_match_written_bytes(
     built: tuple[Run, dict[str, bytes], dict[str, Any]], tmp_path: Path
 ) -> None:

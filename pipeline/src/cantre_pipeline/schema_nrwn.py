@@ -7,17 +7,8 @@ means the publisher changed the schema, which is fatal (``SCHEMA_DRIFT``) rather
 
 import math
 import re
-
-LAYERS: tuple[str, ...] = (
-    "TRACK",
-    "CROSSING",
-    "STATION",
-    "MARKERPOST",
-    "STRUCTURE_0",
-    "STRUCTURE_1",
-    "JUNCTION",
-)
-"""Layer names as they appear in ``NRWN_<PR>_2_0_<LAYER>.shp``."""
+import unicodedata
+from datetime import date
 
 # Fields shared by every record that carries a mileage and a pointer to its track and subdivision.
 _ANCHOR_FIELDS = frozenset(
@@ -43,7 +34,6 @@ REQUIRED_FIELDS: dict[str, frozenset[str]] = {
             "USETYPE",
             "STATUS",
             "OPERATOENA",
-            "OPERATORMK",
             "OWNERENA",
             "SUBDI1NID",
             "SUBDI1NAME",
@@ -58,9 +48,23 @@ REQUIRED_FIELDS: dict[str, frozenset[str]] = {
     "STRUCTURE_1": frozenset({"NID", "STRUCID", "STRUCTYPE"}) | _ANCHOR_FIELDS,
     "JUNCTION": frozenset({"NID", "TRAJUNCTYP"}),
 }
-"""Fields each layer must have (DBF names, 10 characters at most)."""
+"""The seven layers that are read, and the fields each must have (DBF names, 10 characters at
+most)."""
+
+RECORD_DATE_FIELDS: tuple[str, ...] = ("GEOCREDATE", "GEOREVDATE", "ATTCREDATE", "ATTREVDATE")
+"""When a record's geometry (``GEO``) and its attributes (``ATT``) were created and last revised.
+
+The NRWN feature catalogue (edition 1.0, 2012) gives every feature these dates: the creation date
+is when the record came into existence, the revision date when it was last examined and improved or
+amended. They date the record, not a survey of the track. The names are those of the shapefiles.
+"""
+
+FIRST_RECORD_YEAR = 1979
+"""The first year of the NRWN's own time span (data product specifications, section 2.4.4). A date
+before it is a placeholder, not the age of a record."""
 
 OPTIONAL_FIELDS: dict[str, frozenset[str]] = {
+    "TRACK": frozenset(RECORD_DATE_FIELDS),
     "CROSSING": frozenset(
         {
             "LEVELCROSS",  # grade: At Grade / Over / Under
@@ -75,7 +79,7 @@ OPTIONAL_FIELDS: dict[str, frozenset[str]] = {
     "STATION": frozenset({"STNTYPE", "STNUSR1ENA"}),
     "STRUCTURE_1": frozenset({"STRUENNAME"}),
 }
-"""Descriptive fields kept in ``attrs`` when the DBF has them (asset attributes, spec 5.6).
+"""Descriptive fields read when the DBF has them: asset attributes (spec 5.6) and record dates.
 
 Unlike ``REQUIRED_FIELDS`` a missing one is not schema drift: the attribute is simply absent.
 """
@@ -100,17 +104,35 @@ EXPECTED_PRJ = (
 
 DOMAINS: dict[str, frozenset[str]] = {
     "TRACKCLASS": frozenset(
-        {"Main", "Siding", "Yard", "Spur", "Connecting", "Wye", "Crossover", "Unknown"}
+        {
+            "Main",
+            "Siding",
+            "Yard",
+            "Spur",
+            "Connecting",
+            "Wye",
+            "Crossover",
+            "Ferry Route",
+            "Unknown",
+        }
     ),
-    "STATUS": frozenset({"Operational", "Discontinued", "Unknown"}),
-    "STRUCTYPE": frozenset({"Bridge", "Tunnel", "Culvert", "Unknown"}),
+    "STATUS": frozenset({"Operational", "Discontinued", "Under Construction", "Unknown"}),
+    "SUB1DISTY": frozenset({"Posted", "Unknown", "None"}),
+    "SUB1UNITDI": frozenset({"Mile", "Unknown"}),
+    "STRUCTYPE": frozenset(
+        {"Bridge", "Bridge Moveable", "Tunnel", "Culvert", "Snowshed", "Unknown"}
+    ),
     "TRAJUNCTYP": frozenset({"Switch", "End", "Administrative", "Diamond", "Unknown"}),
 }
-"""Domain values seen in SK 2.0 (plus ``Unknown``, NRWN's own code for a missing value).
+"""Every value in the 11 packages, counted 2026-12-24 (``Unknown`` is NRWN's code for missing).
 
 A value outside the set is passed through and audited ``UNKNOWN_DOMAIN_VALUE`` (info); it is a
 prompt to extend this table, not a reason to drop the record. SK has two junctions with a blank
 ``TRAJUNCTYP``, which is audited the same way.
+
+The pipeline compares these fields with fixed codes such as ``Main``, ``Posted`` or ``Diamond``. If
+the publisher rewords one, its records silently stop counting, so :mod:`cantre_pipeline.validate`
+treats five or more unknown values in a field of a layer as ``SCHEMA_DRIFT``.
 """
 
 
@@ -138,16 +160,43 @@ def parse_mileage(value: str) -> float | None:
     return v + 0.0  # turns -0.0 into 0.0
 
 
+_RECORD_DATE = re.compile(r"([0-9]{4})([0-9]{2})?([0-9]{2})?")
+
+
+def parse_record_year(value: str) -> int | None:
+    """Return the year of a record date, or ``None`` when ``value`` is not a usable date.
+
+    Rule: ``YYYYMMDD``, ``YYYYMM`` or ``YYYY`` (the packages leave out a day or month that is not
+    known), naming a real day, month or year from :data:`FIRST_RECORD_YEAR` on. ``None`` for ``""``
+    (such as the revision date of a record that was never revised), ``"None"``, ``"-1"`` and
+    anything else: a damaged date is not repaired.
+    """
+    match = _RECORD_DATE.fullmatch(value)
+    if match is None:
+        return None
+    try:
+        year = date(*(int(part or 1) for part in match.groups())).year
+    except ValueError:
+        return None
+    return year if year >= FIRST_RECORD_YEAR else None
+
+
 _OPERATOR_SUFFIX = re.compile(r"\s+-\s+\S+\s*$")
+_FRENCH_DIRECTION = re.compile(r"(?<=[\s-])(?:nord|sud|est|ouest)$")
+_ENGLISH = {"nord": "north", "sud": "south", "est": "east", "ouest": "west"}
 
 
 def norm_subdivision(name: str) -> str:
-    """Normalise a subdivision name for matching NRWN against Transport Canada (Decision 7).
+    """Normalise a subdivision name to match NRWN with Transport Canada (Decision 7, ruling R36).
 
-    Rule: drop one trailing ``" - <word>"`` operator suffix (``"Kingston - CN"``), case-fold, and
-    keep only the letters a-z (so spaces, hyphens, apostrophes and accents are ignored; accented
-    letters are dropped, not folded). ``"Indian Head"`` gives ``"indianhead"``. Limit: two names
-    that differ only in punctuation or digits compare equal.
+    Rule: drop one trailing ``" - <word>"`` operator suffix (``"Kingston - CN"``), case-fold, turn
+    accented letters into plain ones and a French direction at the end into English, and keep only
+    the letters a-z (so spaces, hyphens and apostrophes are ignored). ``"Indian Head"`` gives
+    ``"indianhead"``; ``"Lévis"`` equals ``"Levis"`` and ``"Chandler-Ouest"`` equals
+    ``"Chandler West"``, because the two sources spell Quebec names differently. Limit: two names
+    that differ only in accents, punctuation or digits compare equal.
     """
     stem = _OPERATOR_SUFFIX.sub("", name.strip())
-    return re.sub(r"[^a-z]", "", stem.casefold())
+    plain = unicodedata.normalize("NFKD", stem.casefold())  # splits an accent from its letter
+    plain = _FRENCH_DIRECTION.sub(lambda m: _ENGLISH[m.group()], plain)
+    return re.sub(r"[^a-z]", "", plain)

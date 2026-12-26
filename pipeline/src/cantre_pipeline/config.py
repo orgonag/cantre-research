@@ -19,8 +19,19 @@ class PipelineConfig:
         coord_scale: Quantisation of stored coordinates, integer units per degree (microdegrees).
         s_scale: Quantisation of along-chain distance, integer units per metre (millimetres).
         anchor_max_residual_m: Largest distance from a point to its chain for it to anchor, m.
-        slope_tolerance: Allowed relative deviation of an interval's miles-per-metre slope.
-        slope_min_span_m: Slope is tested only when the anchor spacing is at least this, m.
+        crossing_merge_max_gap_m: Records of one crossing number farther apart than this along a
+            chain are separate anchors, m: the chain passes the road twice.
+        slope_tolerance: Allowed disagreement between the mileage and the track length of two
+            neighbouring anchors, as a fraction of that track length.
+        slope_min_span_m: Below this anchor spacing the allowance stops shrinking and stays at
+            ``slope_tolerance`` times this length (120 m), because the posting step makes a
+            ratio meaningless over a short span, m.
+        pair_max_error_mi: However long the span, the mileage and the track length of two
+            neighbouring anchors may not differ by more than this, miles.
+        outlier_min_deviation_mi: An anchor farther than this from the straight line between its
+            two neighbours is an outlier when those neighbours agree with each other, miles.
+        outlier_min_deviation_ratio: The neighbours agree with each other when their own
+            disagreement with the track length is at most the deviation divided by this.
         anchor_collapse_span_m: Equal-mileage anchors this close along s are merged, m.
         mp_equal_tol_mi: Mileposts within this are equal, miles (NRWN resolution is 0.01 mi).
         posting_step_mi: NRWN mileage posting resolution, miles. Two anchors within the collapse
@@ -39,8 +50,12 @@ class PipelineConfig:
     coord_scale: int = 1_000_000
     s_scale: int = 1000
     anchor_max_residual_m: float = 25.0
+    crossing_merge_max_gap_m: float = 200.0
     slope_tolerance: float = 0.15
     slope_min_span_m: float = 800.0
+    pair_max_error_mi: float = 1.0
+    outlier_min_deviation_mi: float = 0.25
+    outlier_min_deviation_ratio: float = 3.0
     anchor_collapse_span_m: float = 30.0
     mp_equal_tol_mi: float = 0.005
     posting_step_mi: float = 0.01

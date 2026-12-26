@@ -4,10 +4,10 @@ import { ASSET_KINDS } from './visibleAssets.js';
 /**
  * Settings: the only thing the app keeps in localStorage (ruling P8, spec §9).
  *
- * One key, `cantre.settings.v1`, holds distance units, language, optional asset-layer kinds and basemap
- * consent. No fix, trace, route, lock or position is ever stored. Every storage call is inside
- * try/catch, because storage can be missing or blocked (private window, blocked site data) and
- * the app must work without it.
+ * One key, `cantre.settings.v1`, holds the distance units, the language, whether roads and places
+ * are drawn, the asset layers and the company filter. No fix, trace, route, lock or position is
+ * ever stored. Every storage call is inside try/catch, because storage can be missing or blocked
+ * (private window, blocked site data) and the app must work without it.
  */
 
 export type Settings = {
@@ -55,15 +55,8 @@ export function browserSessionStorage(): StorageLike | null {
   }
 }
 
-/**
- * Read the settings. Each field is checked on its own: a bad or missing value falls back to
- * the default for that field. With no stored language, `preferredLang` (the device language,
- * for example `fr-CA`) picks French; otherwise English.
- */
-export function loadSettings(
-  storage: StorageLike | null = browserLocalStorage(),
-  preferredLang?: string,
-): Settings {
+/** The stored settings, each checked on its own: a bad or missing value is left out. */
+function storedSettings(storage: StorageLike | null): Partial<Settings> {
   let stored: Record<string, unknown> = {};
   try {
     const raw = storage?.getItem(SETTINGS_KEY) ?? null;
@@ -74,8 +67,7 @@ export function loadSettings(
   } catch {
     stored = {};
   }
-  const deviceLang = preferredLang?.toLowerCase().startsWith('fr') === true ? 'fr' : 'en';
-  const rawKinds = stored['assetKinds'];
+  const { assetKinds: rawKinds, company, units, lang, basemap } = stored;
   const assetKinds = Array.isArray(rawKinds)
     ? [
         ...new Set(
@@ -88,13 +80,37 @@ export function loadSettings(
     : undefined;
   return {
     ...(assetKinds === undefined ? {} : { assetKinds }),
-    ...(typeof stored['company'] === 'string' && stored['company'].length <= 200
-      ? { company: stored['company'] }
-      : {}),
-    units: stored['units'] === 'km' || stored['units'] === 'mi' ? stored['units'] : 'mi',
-    lang: stored['lang'] === 'fr' || stored['lang'] === 'en' ? stored['lang'] : deviceLang,
-    basemap: typeof stored['basemap'] === 'boolean' ? stored['basemap'] : true,
+    ...(typeof company === 'string' && company.length <= 200 ? { company } : {}),
+    ...(units === 'km' || units === 'mi' ? { units } : {}),
+    ...(lang === 'fr' || lang === 'en' ? { lang } : {}),
+    ...(typeof basemap === 'boolean' ? { basemap } : {}),
   };
+}
+
+/**
+ * Read the settings, with the default for each field that has no usable value. With no stored
+ * language, `preferredLang` (the device language, for example `fr-CA`) picks French; otherwise
+ * English.
+ */
+export function loadSettings(
+  storage: StorageLike | null = browserLocalStorage(),
+  preferredLang?: string,
+): Settings {
+  const lang = preferredLang?.toLowerCase().startsWith('fr') === true ? 'fr' : 'en';
+  return { ...DEFAULT_SETTINGS, lang, ...storedSettings(storage) };
+}
+
+/**
+ * The settings of this window after another one may have saved: what is stored wins, and a field
+ * with nothing usable stored keeps this window's value. All windows share one store (a browser
+ * tab and the installed app do too), so without this a window that was open all along would
+ * write its old choices back, such as roads and places that the user has just turned off.
+ */
+export function followSettings(
+  current: Settings,
+  storage: StorageLike | null = browserLocalStorage(),
+): Settings {
+  return { ...current, ...storedSettings(storage) };
 }
 
 /** Save the settings. Never throws; if storage is unavailable the setting lasts for the session. */
@@ -120,15 +136,16 @@ export function saveSettings(
 
 /**
  * Apply a change to the CURRENT settings and save the whole object. The caller passes the
- * latest settings (not a copy captured earlier), so two quick changes never overwrite each other
- * with a stale field. Returns the new settings; saving never throws.
+ * latest settings (not a copy captured earlier), and what another window has saved since is kept
+ * ({@link followSettings}), so no change is undone by a stale field. Returns the new settings;
+ * saving never throws.
  */
 export function updateSettings(
   current: Settings,
   change: Partial<Settings>,
   storage: StorageLike | null = browserLocalStorage(),
 ): Settings {
-  const next: Settings = { ...current, ...change };
+  const next: Settings = { ...followSettings(current, storage), ...change };
   saveSettings(next, storage);
   return next;
 }

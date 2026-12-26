@@ -30,9 +30,13 @@ has the record's subdivision (``SUBDIVISION_MISMATCH``), projects unambiguously 
 of the named segment only (``AMBIGUOUS_TRACK`` when candidates on different chains are within
 1 m) and within ``anchor_max_residual_m`` (``RESIDUAL_TOO_LARGE``).
 
-Merge, per chain: records sharing a ``CROSSINGID`` other than ``"None"`` or blank merge
-into one anchor when their values agree within ``mp_equal_tol_mi``, else each member gets
-``ANCHOR_CONFLICT``.
+Place: a point record at its own position, a line structure at its middle (ruling R34).
+
+Merge, per chain: records sharing a ``CROSSINGID`` other than ``"None"`` or blank, each at most
+``crossing_merge_max_gap_m`` along the chain from the next, merge into one anchor when their
+values agree within ``mp_equal_tol_mi``, else each member gets ``ANCHOR_CONFLICT``. A larger gap
+means the chain passes the road twice (out on one track, back on the other), so each pass keeps
+its own anchor (ruling R33).
 A merged anchor takes the best tier of its members (Decision 8; ``posted`` > ``tc`` >
 ``unverified``) and the mean mileage of the members of that tier. Records on other chains stay
 separate (double track).
@@ -43,13 +47,13 @@ Units: ``mp`` miles, ``s_m`` and ``residual_m`` metres.
 import math
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from cantre_pipeline.audit import AuditReason, AuditRecord
 from cantre_pipeline.chains import Chain, ChainSet
 from cantre_pipeline.config import PipelineConfig
-from cantre_pipeline.geodesy import LatLon, project_onto_range
+from cantre_pipeline.geodesy import LatLon, cumulative_lengths_m, project_onto_range
 from cantre_pipeline.model import LineFeature, Network, PointFeature, Segment
 from cantre_pipeline.reader import TcCrossing
 from cantre_pipeline.schema_nrwn import norm_subdivision
@@ -72,7 +76,7 @@ __all__ = [
 AnchorSource = Literal["crossing", "station", "structure", "markerpost"]
 AnchorTier = Literal["posted", "tc", "unverified"]
 
-TIER_RANK: dict[str, int] = {"posted": 0, "tc": 1, "unverified": 2}
+TIER_RANK: dict[AnchorTier, int] = {"posted": 0, "tc": 1, "unverified": 2}
 """Lower is better (Decision 8)."""
 
 _AMBIGUITY_M = 1.0
@@ -273,7 +277,7 @@ def locate_on_chain(
             "SUBDIVISION_MISMATCH",
             f"record subdivision {f.sub_nid!r}, track chain subdivision {chained[0][1].sub_nid!r}",
         )
-    if pt is None:  # a line anchors at its first vertex unless the caller names another point
+    if pt is None:  # a line is located by its first vertex unless the caller names another point
         pt = f.pt if isinstance(f, PointFeature) else f.pts[0]
     found: list[tuple[float, str, Chain, float]] = []  # residual, chain id, chain, s
     for seg, chain in hits:
@@ -300,6 +304,61 @@ def locate_on_chain(
 def _candidates(net: Network) -> list[AnchorFeature]:
     """Every record that can anchor, in a fixed layer order."""
     return [*net.crossings, *net.stations, *net.markerposts, *net.structures_pt, *net.structures_ln]
+
+
+def _anchor_point(f: AnchorFeature) -> LatLon:
+    """Where ``f`` anchors: a point record at its position, a line at the middle of its length.
+
+    The source does not say which end of a bridge its mileage belongs to, and the order in which
+    the ends are stored means nothing. The middle halves the largest possible error and is the
+    same for both orders. Limit: linear in latitude and longitude within one edge.
+    """
+    if isinstance(f, PointFeature):
+        return f.pt
+    pts = min(f.pts, f.pts[::-1])
+    s_m = cumulative_lengths_m(pts)
+    half = s_m[-1] / 2
+    i = next(i for i, s in enumerate(s_m) if s >= half)
+    t = (half - s_m[i - 1]) / (s_m[i] - s_m[i - 1])
+    a, b = pts[i - 1], pts[i]
+    return LatLon(a.lat + t * (b.lat - a.lat), a.lon + t * (b.lon - a.lon))
+
+
+def _passes(group: list[_Located], max_gap_m: float) -> list[list[_Located]]:
+    """Split the records of one crossing number on one chain into passes (module docstring, Merge).
+
+    A new pass starts where two neighbours along the chain are more than ``max_gap_m`` apart.
+    """
+    runs: list[list[_Located]] = []
+    for g in sorted(group, key=lambda g: (g.s_m, g.nid)):
+        if runs and g.s_m - runs[-1][-1].s_m <= max_gap_m:
+            runs[-1].append(g)
+        else:
+            runs.append([g])
+    return runs
+
+
+def _unique_ids(
+    anchors: list[QualifiedAnchor], layer_of: Mapping[str, str], audit: list[AuditRecord]
+) -> list[QualifiedAnchor]:
+    """Suffix the second and later anchors of one id with ``~1``, ``~2``... in the given order.
+
+    The app refuses a snapshot in which an interval holds one id twice. No source package repeats
+    a point NID today. Every rename adds a ``DUPLICATE_NID`` info line; ``layer_of`` gives the
+    layer of a NID.
+    """
+    out: list[QualifiedAnchor] = []
+    seen: dict[str, int] = defaultdict(int)
+    for a in anchors:
+        n = seen[a.id]
+        seen[a.id] += 1
+        if n > 0:
+            new_id = f"{a.id}~{n}"
+            detail = f"anchor renamed to {new_id}"
+            audit.append(AuditRecord(layer_of[a.id], a.id, "DUPLICATE_NID", "info", detail))
+            a = replace(a, id=new_id)
+        out.append(a)
+    return out
 
 
 def _agree(group: list[_Located], tol: float) -> bool:
@@ -367,7 +426,7 @@ def qualify_anchors(
         # Rule 3 is guaranteed by parse_mileage / the TC join; fail loudly if that ever breaks.
         if not (math.isfinite(value.mp) and value.mp >= 0):  # pragma: no cover
             raise ValueError(f"{f.layer} {f.nid}: mileage {value.mp} is not finite and >= 0")
-        loc = locate_on_chain(f, by_nid, chain_of, cfg)
+        loc = locate_on_chain(f, by_nid, chain_of, cfg, _anchor_point(f))
         if isinstance(loc, LocateFail):
             audit.append(AuditRecord(f.layer, f.nid, loc.reason, "rejected", loc.detail))
             continue
@@ -394,7 +453,12 @@ def qualify_anchors(
             anchors.append(_merge([loc_rec]))
         else:
             groups[(loc_rec.chain.id, cid)].append(loc_rec)
-    for (chain_id, cid), members in sorted(groups.items()):
+    runs = [
+        (chain_id, cid, members)
+        for (chain_id, cid), group in sorted(groups.items())
+        for members in _passes(group, cfg.crossing_merge_max_gap_m)
+    ]
+    for chain_id, cid, members in runs:
         if not _agree(members, cfg.mp_equal_tol_mi):
             values = ", ".join(f"{m.nid}={m.mp}" for m in sorted(members, key=lambda m: m.nid))
             for m in members:
@@ -422,4 +486,4 @@ def qualify_anchors(
                     )
                 )
     anchors.sort(key=lambda a: (a.chain_id, a.s_m, a.id))
-    return anchors, audit
+    return _unique_ids(anchors, {g.nid: g.layer for g in located}, audit), audit

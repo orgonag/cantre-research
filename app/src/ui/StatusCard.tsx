@@ -12,10 +12,11 @@ import { LockChip } from './LockChip.js';
  */
 export function StatusCard(props: { readonly model: CardModel; readonly onUnlock: () => void }) {
   const { model, onUnlock } = props;
-  const details: readonly (readonly [string, string | null])[] = [
+  const details: readonly (readonly [string, string | null, lang?: 'en'])[] = [
     [t('card.label.subdivision'), model.subdivision],
-    [t('card.label.operator'), model.operator],
-    [t('card.label.trackClass'), model.trackClass],
+    [t(model.severalOperators ? 'card.label.operators' : 'card.label.operator'), model.operator],
+    // The source's own English word.
+    [t('card.label.trackClass'), model.trackClass, 'en'],
   ];
   const meta = [model.fixAgeText, model.accuracyText, model.residualText].filter(
     (x): x is string => x !== null,
@@ -34,11 +35,11 @@ export function StatusCard(props: { readonly model: CardModel; readonly onUnlock
 
       <dl class="card__facts">
         {details.map(
-          ([label, value]) =>
+          ([label, value, lang]) =>
             value !== null && (
               <div key={label}>
                 <dt>{label}</dt>
-                <dd>{value}</dd>
+                <dd lang={lang}>{value}</dd>
               </div>
             ),
         )}

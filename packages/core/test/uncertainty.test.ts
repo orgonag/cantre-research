@@ -17,6 +17,12 @@ describe('gpsMilepostBandMi', () => {
     expect(gpsMilepostBandMi(6, lo, hi)).toBeCloseTo(6 / 1609.344, 12);
   });
 
+  it('is positive where the mileposts fall along the chain too', () => {
+    const lo = a('lo', 0, 112.52);
+    const hi = a('hi', 0.42 * 1609.344, 112.1);
+    expect(gpsMilepostBandMi(6, lo, hi)).toBeCloseTo(6 / 1609.344, 12);
+  });
+
   it('rejects negative or non-finite accuracy', () => {
     const lo = a('lo', 0, 1);
     const hi = a('hi', 1609.344, 2);

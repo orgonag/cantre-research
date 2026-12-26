@@ -171,6 +171,7 @@ def build_province(
             isolated_anchors=len(isolated_anchors(kept, intervals)),
             assets_by_kind=dict(Counter(a.kind for a in assets)),
             tiles=tuple(sorted(tiles_bytes)),
+            track_record_years=net.track_record_years,
         )
     }
     manifest = build_manifest(sources, tiles_bytes, totals, cfg, dataset_version)

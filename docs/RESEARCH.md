@@ -1,6 +1,249 @@
 # Research log and unresolved decisions
 
+## Production readiness audit — 2026-12-24
+
+**Prepared, not released.** From December 24 to 26, 2026 the whole repository was checked: the
+pipeline, the calculation core, the data client, the app, the tests, the workflows and the
+documents. The work started from the live commit,
+[a2a3585](https://github.com/orgonag/cantre-research/commit/a2a35854b5bd10c4cbad4dda8f4042983b3d0d8e).
+A local build of it was identical to the live files. None of the changes below is live until a
+later entry says so, and the corrected mileposts also need the new national data.
+
+Everything was measured on one Mac (macOS 26.7.3, Node 26.15.1, Python 3.13.17) with simulated GPS
+and the source files of the current release. No phone was used.
+
+### False mileposts between close reference points
+
+The pipeline did not test the slope between neighbouring anchors less than 800 m apart (M2
+decision 3). Mileage jumps at a wrong posting, and where a line changes to another mileage system.
+There the pipeline joined the two sides, and the app calculated mileposts across the jump. Rulings
+R31, R32, R39 and R40 stop this. Both builds in this table use the same source files:
+
+| | Live, pipeline 0.1.1 | Prepared, pipeline 0.2.0 |
+| --- | --- | --- |
+| Dataset version | `nrwn-national-c400fd8d+cantre.0.1.1` | `nrwn-national-41cb5062+cantre.0.2.0` |
+| Neighbouring anchors less than 800 m apart | 22,302 pairs | 22,059 pairs |
+| Of these, mileage and track length differ by over 120 m / 250 m / 1 km | 813 / 154 / 42 pairs | none |
+| Of these, largest difference | 502 km | 120 m |
+| Calibrated track | 42,508.6 km in 1,384 intervals | 42,509.3 km in 1,477 intervals |
+
+On longer stretches up to 15 %, at most 1 mile, is still allowed. There 115 pairs differed by over
+250 m, and 96 do now. The largest difference is 1.5 km on 17 km of track.
+
+In the middle of each of the 154 pairs the live data give a milepost, and in 98 of these places the
+strict matcher shows it as a plain match. With the new data 58 of the 154 places have no milepost.
+The other 96 have one from reference points that agree, because only the wrong posting was dropped.
+
+The length of calibrated track stays the same, but not the places. On 302 km the milepost is gone,
+because the reference points there contradict each other. Another 303 km have one for the first time.
+Most of them lie where a wrong posting or a marker post had cut a stretch whose other reference
+points agree. The rest comes from crossings that the pipeline can now use (rulings R33 and R36).
+Where a milepost is now missing, Auto shows the nearest calibrated line as a reference and says so.
+A locked route shows no milepost there, as in every other gap.
+
+The assets have 50,047 positions on chains. The calculated milepost stays the same for 44,220 of
+them, changes for 1,755 (median 0.013 mi), disappears for 334 and is new for 307. The other 3,431
+have none in either build. The published milepost of an asset is still shown beside the calculated
+one, also where the two disagree.
+
+[check-endpoints.mjs](../scripts/check-endpoints.mjs) now applies the same rule to every pair of the
+finished data, so a deployment stops if the pipeline joins such a pair again.
+
+### Needless warnings about an unclear route
+
+Chains carried an operator's mark and unchained tracks its full name. The matcher therefore took a
+siding for another railway than its own main line (ruling R35). With a simulated fix exactly on the
+track:
+
+| `AMBIGUOUS_ROUTE` | Live data | New data |
+| --- | --- | --- |
+| Main lines, one place in every kilometre, 5 m accuracy | 4,949 of 47,752 | 654 |
+| Stations, 8 m accuracy | 1,313 of 2,518 | 283 |
+
+The number of plain matches does not change (37,563 and 879). The other places now give
+`MATCHED_SUBDIVISION`: the subdivision is clear, but more than one of its tracks fits. The counter
+then says "Multiple tracks fit" in place of "Route uncertain". So about as many places as before have
+no warning at all: 3,440 before and 3,427 now, of 4,776 (every tenth place on the main lines).
+
+### Other changes to the data
+
+- Rulings R33 (crossings that a chain meets twice), R34 (bridges anchor at their middle), R36 (names
+  with accents and French directions) and R37 (new codes in the source stop the build).
+- A record that is marked as deleted stops the build too. The reader would give every later record
+  the position of its neighbour. The present source files have none.
+- The attribute tables hold Windows-1252 text and were read as Latin-1. The dashes and curly
+  apostrophes in five names had become invisible control characters, in 890 places. The new data
+  have none.
+- The manifest gives the years of each province's track records, and **About** shows them: 2012 to
+  2017, depending on the province. Until now the app showed only the day of the download. The app of
+  the release before saves this data without the years. **About** then takes them from the server's
+  manifest for the same build.
+- Two builds with different hash seeds are identical byte for byte.
+
+### The app
+
+The faults were reproduced first, most of them in a browser. The largest ones:
+
+- **The map after a pause.** iOS can end the map library's worker while the app is in the
+  background. With MapLibre GL 6.13.0 the counter then went on beside a map without the position
+  and with track missing. Version 6.22.0 starts its workers again. With the worker ended by hand in
+  Chromium, the position was back on the map after 2 s. Version 6.23.0 was left out because of a
+  reported drawing fault ([9420](https://github.com/maplibre/maplibre-gl-js/issues/9420)).
+- **The map offline.** One visit over an ordinary phone connection did not store the map library,
+  and every release deleted it. The next start without a connection had no map. It is now stored
+  with the app (ruling R38). The app also says when it or its data are not saved, and when newer
+  data or a new version are ready.
+- **Map files that do not arrive.** "Retry" could not help. In Safari's engine a module that failed
+  once stays failed, and no browser asked again for a style sheet that had failed. Some cut
+  connections gave no answer and no error for more than 80 s. The app now loads these files itself,
+  gives up after 30 s without a byte, and asks for all of them again.
+- **Roads and places without tiles.** The map library asks for the basemap's list of tiles once.
+  When that request failed or got no answer, the background stayed empty for the whole visit, and
+  nothing said why. A failure, or no list within ten seconds, now counts as a failed basemap, with
+  a message and "Retry". A single tile that had failed, as in a dead spot, stayed empty while the
+  map stood still. The app now loads the tiles itself, asks for a lost one until it comes, and
+  keeps the coarser one on the map meanwhile.
+- **An error in the map.** Any error that the map library did not catch replaced the whole app by
+  the error screen, with the milepost. OpenFreeMap can change the style of its roads any day, so one
+  that the library cannot draw could have done that at every start. Now the roads go first, then the
+  map, each with a message and "Retry", and the counter goes on. With 26 made-up styles, 24 of them
+  broken in different ways, the milepost, the position and the tracks were there every time.
+- **A start without a service worker.** Blocked storage or a captive portal ended in an error
+  screen. The app now runs without offline use and says so.
+- **Old browsers.** Safari before 16.4 cannot decompress the rail data. The app downloaded all of it
+  and then said that it could not be read. Chrome and Edge before 108 do not know the unit in which
+  the app measures its height, and the milepost was cut in half. Phones with Android 6 stop at
+  Chrome 106. Both are now told which version they need, before the download. Data that they have
+  saved stays in use, and the milepost is whole. The versions follow from the
+  [browser compatibility data](https://github.com/mdn/browser-compat-data) for what the app uses.
+  With the functions that are newer than them taken away in Chromium, the main flows still worked.
+  No old browser was tried.
+- **GPS.** Fixes stamped more than 1 s ahead of the phone's clock are dropped (M3 ruling R20), and
+  the app then waited without a reason. It now names the cause. The rule itself has not changed.
+- **Lines far away.** On the core's flat map, distances were up to 21 % too long in the high Arctic,
+  and the app could name the wrong line as the nearest. Beyond 40 km it now measures great circles.
+  In 302 places 40 to 2,843 km from the nearest calibrated line, GeographicLib names the same line,
+  and the distance differs by at most 0.18 %.
+- **Another line than yours.** The counter shows the nearest main line that has mileage. For
+  someone on a spur that can be miles away, and at a crossing it can be the other line. The counter
+  gave no warning on the spur and did not name the right line at the crossing. Now it does both. In
+  316 simulated rides over the 158 places where main lines cross at more than 20 degrees, it named
+  the matcher's line in every fix where it showed another one.
+- **Small screens, keyboard and screen reader.** On short screens warnings, buttons and messages
+  covered each other. The keyboard focus was lost when a button disappeared. A screen reader did not
+  hear the warnings with the milepost. In a window of 320 by 568 pixels with text at 200 % it could
+  also push the whole app up by 125 pixels, with no way back. The [interface
+  contract](CORE-RAILHUD.md) describes how all of this works now.
+- **Start and memory.** In Chromium as a phone, slowed four times, with the national data from the
+  same computer, the map appears after 0.3 s (1.5 s before) and the first milepost after 1.6 s
+  (1.3 s before), because the map no longer waits for the data. The page then uses 152 MiB of
+  JavaScript memory (144 MiB before).
+- **Security.** The page has a content security policy: scripts and styles only from its own site,
+  connections only to that site and OpenFreeMap. The map's own requests are held to the same two.
+
+### Tests and releases
+
+- One browser test failed now and then. When a request started within 2 ms of the moment that the
+  test switched interception on, Chromium did not offer the test any later request of that page.
+  Interception now stays on from start to end. A test also fails when the app asks any other site.
+- WebKit on GitHub's macOS runner now has 206 tests in 7 files (20 before). Seven of them always skip
+  themselves there, because only Chromium can imitate high-contrast mode and a notch. In the
+  [first run](https://github.com/orgonag/cantre-research/actions/runs/51895166715) 44 of the then 201
+  tests failed, in the [second](https://github.com/orgonag/cantre-research/actions/runs/51907674211)
+  13 of 203, and in the [third](https://github.com/orgonag/cantre-research/actions/runs/51915298684)
+  none of 204. Two tests had found faults of the app (next section). The others failed because of the
+  tests and their tools:
+  - The new security policy refuses two styles that are not the app's. Playwright adds one to the page
+    for each screenshot, and the tests now drop that message. The WebKit of Playwright 1.64.0 added
+    the other to every new list ([WebKit bug
+    327212](https://bugs.webkit.org/show_bug.cgi?id=327212)). The tests now use Playwright 1.66.1,
+    whose WebKit no longer does that.
+  - In WebKit Playwright cannot answer the requests of a page that a service worker controls. The
+    tests that need this now run without the worker there.
+  - GitHub's Mac at times takes the maps away from the browsers. In the second run they lost every new
+    map from then on. Such a map also keeps the height of an earlier window, which failed four layout
+    tests in the first run. A test in which this happens is now repeated in a new browser, and no
+    other test is. In the third run it happened in 15 tests, and they passed the second time. In
+    twelve of them both browsers lost their maps within 1.5 seconds of each other, which points to
+    the computer and not to a test. The app got its map back each time, and these tests found nothing
+    else wrong.
+  - Playwright's Escape in WebKit closes the sheet around a filled search field at the first press,
+    which a real key does not. The test now sends the event itself there, so a real Escape in a search
+    field is not tested in WebKit on GitHub.
+  - Four tests were wrong themselves, and three of these failed in Chromium in the second run. One cut
+    the connection before the app was saved. One measured a button before the card under it had its
+    height. One opened the app within 15 ms of closing it, when the browser still had the old release.
+    One replaced a function in a way that WebKit forgets.
+- The layout tests measured the text in the system font of the computer that ran them. Chromium now
+  draws it in Arial, or in Liberation Sans, which has the same widths. With the texts of 3,000 real
+  places in 13 small windows, in both languages, the milepost was never cut off in this font or in
+  the Mac's own. In Verdana, which is much wider, it was cut off at up to 200 of the places in
+  French and up to 4 in English, and the card has to be scrolled there.
+- The type check of the pipeline left out its scripts, although one of them runs in every
+  deployment. It now covers them.
+- On this branch, on a Mac on December 26: 1,009 unit tests passed. They run 99.1 % of the statements
+  and 95.2 % of the branches in the packages and the app's logic. The screens are not measured,
+  because only the browser tests cover them. 540 pipeline tests passed with the real source files
+  (99 % of the lines of its package). In Chromium 849 browser tests passed: 280 on a desktop screen,
+  292 as a Pixel 7 and 277 as an iPhone 13. Nine were skipped: three for fingers on the desktop and
+  six for high-contrast mode on the iPhone. The finished site with the national data worked with and
+  without a connection, and the check stopped three broken copies of it. With Node 24, the version
+  that the workflows use, the unit tests passed too, and the app's build gave the same files byte for
+  byte.
+- The deployment did not wait for the tests of the commit that it published. Nine of the 11
+  deployments ended before those tests did. The first one
+  ([run 40240582126](https://github.com/orgonag/cantre-research/actions/runs/40240582126))
+  published a commit whose [checks](https://github.com/orgonag/cantre-research/actions/runs/40240548841)
+  had failed. Every deployed commit held the same files as the head of its pull request, whose checks
+  had passed, and that failure was one property test that missed its tolerance with a random seed
+  (fixed in [PR #12](https://github.com/orgonag/cantre-research/pull/12)). The deployment now runs
+  all tests itself before it builds. Then it checks the finished site, opens it in a browser with
+  and without a connection, and checks the live files. It keeps each site for 30 days.
+  [RELEASING.md](RELEASING.md) has the steps, also for going back.
+
+### In Safari's engine on a Mac
+
+The app ran in an off-screen WebKit view of macOS with the national data and simulated GPS. The first
+milepost and the map appeared after 2.8 s from a local server. The first download, a start without a
+connection, an app update, a lost drawing surface, an error inside the map library and a change of
+theme all worked, and the keyboard reached every control in reading order. No digit of a three-digit
+milepost was cut off in 19 window sizes with text of up to 200 %. This also found three faults that
+Chromium does not have:
+"Retry" (above), the keyboard focus on the sheet itself in place of its heading after a tap, and
+Escape, which could not close the search. This is not an iPhone. Memory, heat, background use and
+real GPS remain unchecked there.
+
+The tests in GitHub's WebKit then found two more. Safari's engine keeps a refused location until the
+page is loaded again, so **Retry GPS** never asked the browser again, and a reload clears the route
+lock. It now asks through a new, empty frame of the page. In the WebKit view the location was refused
+twice and then allowed. The milepost then followed the simulated positions, and the locked route
+stayed. And on a Mac the list of railway companies was 25 pixels high in place of 44, because the
+system draws such lists itself. The app now draws this one.
+
+A review of this change found one more, in every browser. When the user had allowed the location again
+and tapped **Retry GPS**, the counter still said "Location off" until the first usable position. With a
+phone clock more than 1 s slow there is none, so it said that for good. Now any position ends it, and
+so does the browser's answer that it has none. In the WebKit view the counter then named the clock,
+and with no signal at all it said after about 10 s that the location is unavailable.
+
+### Open
+
+- Nothing here was tried on a phone, and the changed deployment workflow has not run on GitHub.
+- For the owner: whether M3 ruling R20 should trust the clock of the GPS receiver, whether the first
+  request for the background map should wait for a notice, and whether the source files should be kept
+  with a release, in case the government servers change them.
+- Field accuracy, the matcher's thresholds, the 1 % measure and the French text have the same status
+  as before.
+
 ## Map search and cached rail data — 2026-12-15
+
+**Released December 15, 2026 (Saskatchewan time).** [PR #24](https://github.com/orgonag/cantre-research/pull/24)
+passed [PR checks](https://github.com/orgonag/cantre-research/actions/runs/49728322428)
+and merged as [a2a3585](https://github.com/orgonag/cantre-research/commit/a2a35854b5bd10c4cbad4dda8f4042983b3d0d8e).
+The [main checks](https://github.com/orgonag/cantre-research/actions/runs/49729200610)
+and [Pages deployment](https://github.com/orgonag/cantre-research/actions/runs/49729222192)
+passed. The live app served `assets/index-DuQn3xpS.js`, identical to a local production build of
+that commit (checked December 24). The data were unchanged from the December 12 release.
 
 The [map and search contract](CORE-RAILHUD.md#map-search-and-live-position)
 separates the GPS reading and route lock from the part of the map being viewed.
@@ -228,21 +471,21 @@ no deployment, no public release and no new bulk data acquisition.
 | Geometry/datum error contribution | Unisolated; controlled experiments required. |
 | Parallel-track and junction selection | Public pilot preselected a track; not validated. |
 | GPS freshness/uncertainty thresholds | To define and test, not inherited blindly. |
-| Offline, storage and backend | v1 spec: static PWA, regional JSON tiles plus manifest, GitHub Pages once public. No server. |
-| Open-source/public release | Owner chose MIT for code and release readiness (2026-10-23). Going public and deploying remain owner-gated. |
+| Offline, storage and backend | v1 spec: static PWA, regional JSON tiles plus manifest, GitHub Pages once public. No server. Amended 2026-10-25: one national snapshot in place of regional tiles, live on GitHub Pages. |
+| Open-source/public release | Owner chose MIT for code and release readiness (2026-10-23). Going public and deploying remain owner-gated. Amended 2026-10-25: the repository and the app are public; each deployment stays owner-gated. |
 | M2 decision 1: segment key | `TRACKSEGID`; a repeat gets `~1`, `~2` in file order (`DUPLICATE_SEGID`). A repeated `NID` is kept and audited (`DUPLICATE_NID`); a record naming a repeated `NID` is matched against every segment with it. |
 | M2 decision 2: chains | Only `TRACKCLASS == Main` and `STATUS == Operational`, grouped by `SUBDI1NID`. `SUBDI2*` is ignored in v1 and its records counted (`SECOND_SUBDIVISION_IGNORED`). |
-| M2 decision 3: slope test | NRWN mileage has 0.01 mi resolution (about 8 m per anchor), so the slope test applies only when the anchor spacing is at least `slope_min_span_m` (800 m); below that only monotonicity is tested. Experimental. |
+| M2 decision 3: slope test | NRWN mileage has 0.01 mi resolution (about 8 m per anchor), so the slope test applies only when the anchor spacing is at least `slope_min_span_m` (800 m); below that only monotonicity is tested. Experimental. Amended by R31: below 800 m the allowance is 120 m, not unlimited. |
 | M2 decision 4: close repeats | Anchors with equal `mp` (within 0.005 mi) and no more than 30 m apart collapse to one anchor at their mean `s` (`ANCHOR_COLLAPSED`). Equal mileage farther apart is a monotonicity failure. |
 | M2 decision 5: tile membership | An edge or line is in a tile when its bounding box overlaps the tile's buffered bounds: never a miss, a few extras. Amended by R15 below. |
 | M2 decision 6: derived mileposts | Computed in the pipeline with core's formula; the Vitest contract test checks every one against `interpolateMilepost` (1e-9 mi). |
-| M2 decision 7: Transport Canada join | A TC row joins a crossing when the number matches (not `-1`), the province matches, `Spur Mile Point` is empty or `-`, the normalised subdivision names match and `Mile` parses to 0 or more. Failures are audited, none silently. A crossing that is not usable as posted and whose TC row fails the join is rejected with `TC_SPUR_CROSSING`, `TC_SUBDIVISION_MISMATCH` or `TC_BAD_MILE`. A Posted crossing whose TC cross-check could not run (no usable `TCID`, no row of that number and province, or a row that fails the join) keeps its tier and value and gets one `info` line with the failure (`TC_NO_ROW`, `TC_SPUR_CROSSING`, `TC_SUBDIVISION_MISMATCH` or `TC_BAD_MILE`; ruling R21). `TC_NO_ROW` is therefore only ever `info`. A crossing that is not usable as posted and has no TC row gets `NOT_POSTED` or `POSTED_SENTINEL`, not `TC_NO_ROW`. A TC number that occurs twice is used for neither record (`TC_DUPLICATE_NUMBER`, info). |
+| M2 decision 7: Transport Canada join | A TC row joins a crossing when the number matches (not `-1`), the province matches, `Spur Mile Point` is empty or `-`, the normalised subdivision names match and `Mile` parses to 0 or more. Failures are audited, none silently. A crossing that is not usable as posted and whose TC row fails the join is rejected with `TC_SPUR_CROSSING`, `TC_SUBDIVISION_MISMATCH` or `TC_BAD_MILE`. A Posted crossing whose TC cross-check could not run (no usable `TCID`, no row of that number and province, or a row that fails the join) keeps its tier and value and gets one `info` line with the failure (`TC_NO_ROW`, `TC_SPUR_CROSSING`, `TC_SUBDIVISION_MISMATCH` or `TC_BAD_MILE`; ruling R21). `TC_NO_ROW` is therefore only ever `info`. A crossing that is not usable as posted and has no TC row gets `NOT_POSTED` or `POSTED_SENTINEL`, not `TC_NO_ROW`. A TC number that occurs twice is used for neither record (`TC_DUPLICATE_NUMBER`, info). Amended by R36: accents and French directions no longer make two names differ. |
 | M2 decision 8: tier precedence | `posted` > `tc` > `unverified`. A collapsed anchor keeps the higher tier's `mp`, id and tier; when one of a conflicting pair must go, the lower tier goes first. |
 | M2 rulings R10 to R12: coincident conflicts | Two anchors within 30 m whose `mp` differ by more than 0.005 mi conflict. Conflicts are resolved by tier as clusters (connected components), before the collapse, independent of id strings and input order: among the best-tier members, if none conflicts with another all are kept and the rest dropped; otherwise the whole cluster is dropped (`ANCHOR_CONFLICT`). A conflicting lower-tier anchor can no longer keep two agreeing postings apart. |
 | M2 ruling R14: asset audit channel | `extract_assets` returns `(assets, audit)`. An asset that ends with no chain position is kept and audited `ASSET_UNPOSITIONED` (info, cause in the detail); an unknown structure type is `UNKNOWN_DOMAIN_VALUE`; a withheld posted value is `UNIT_NOT_MILE` (info); a renamed repeat is `DUPLICATE_NID` (info). "Nothing dropped silently" outranks the plan's bare-list interface. |
 | M2 ruling R15: tile buffer | Amends decision 5. The east-west buffer is computed at the poleward edge and the north-south buffer at the equatorward end of the margin, so the margin is at least 2 km on every edge (tested against GeographicLib). A single scale left the equatorward margin about 0.6 m short; the cost is at most 0.001 % extra tile area. |
 | M2 ruling R17: posted-only coverage | `calibrated_km_posted_only` is rebuilt from the qualified `posted` anchors (the output of `qualify_anchors`, before any interval step), passed to `coverage_rows` as `qualified_posted`. Rebuilding from the anchors the all-tier pass kept inherited lower-tier decisions (a posted anchor dropped as an outlier because unverified anchors bridged it). The synthetic Lambda case covers it (see R18 for why Kappa no longer does). |
-| M2 ruling R18: a lower tier never evicts a higher one | In the outlier pass an anchor `k` is never dropped when either bridge end (`k-1` or `k+1`) has a worse tier (higher `TIER_RANK`) than `k`. Two agreeing unverified anchors could bridge a posted anchor away (the old Kappa scenario). Kappa now shows that the posted anchor stays and the unverified anchor that deviates from the posted line goes (`UNVERIFIED_DEVIATION`). Lambda keeps a legitimate posted-only versus all-tier difference: a TC anchor 0.5 mi off, one step from a posted anchor, breaks the all-tier interval but not the posted-only rebuild. |
+| M2 ruling R18: a lower tier never evicts a higher one | In the outlier pass an anchor `k` is never dropped when either bridge end (`k-1` or `k+1`) has a worse tier (higher `TIER_RANK`) than `k`. Two agreeing unverified anchors could bridge a posted anchor away (the old Kappa scenario). Kappa now shows that the posted anchor stays and the unverified anchor that deviates from the posted line goes (`UNVERIFIED_DEVIATION`). Lambda keeps a legitimate posted-only versus all-tier difference: a TC anchor 0.5 mi off, one step from a posted anchor, breaks the all-tier interval but not the posted-only rebuild. Amended by R39: the pass goes tier by tier, so a lower tier cannot protect a wrong posting either. |
 | M2 ruling R19: conflicts take posting spacing into account | Amends R10 to R12. A conflict edge needs |ds| <= `anchor_collapse_span_m`, |dmp| > `mp_equal_tol_mi` and the spacing must not explain the mileage difference within one posting step: ||dmp| x 1609.344 - |ds|| > `posting_step_mi` x 1609.344 m (new experimental config `posting_step_mi = 0.01`, NRWN's step, 16.09 m). 0.19 and 0.20 posted 20.5 m apart are neighbours; 10.0 and 10.9 at one spot still conflict. The collapse rule is unchanged. On real SK `ANCHOR_CONFLICT` fell from 82 to 33. |
 | M2 ruling R20: tiles carry `GEOACCURA` | Each tile segment has `geoAccuracyM` (integer metres, `null` for `-1` or absent), per spec section 6(e). The value is the source's stated accuracy, not verified. |
 | M2 ruling R21: Transport Canada cross-check audit | A Posted crossing whose TC cross-check could not run gets one `info` line (`TC_NO_ROW`, `TC_SPUR_CROSSING`, `TC_SUBDIVISION_MISMATCH` or `TC_BAD_MILE`); tier and acceptance are unchanged. Before, such failures were audited only when they decided a record's fate. |
@@ -252,7 +495,7 @@ no deployment, no public release and no new bulk data acquisition.
 | M3 Decision 1: tile decoding lives in core | `networkFromTiles` decodes `cantre.tile/1` objects as a pure function with no fetching; M4's `@cantre/data-client` will fetch, cache and version-pin tiles, then call it. The roadmap line "mirrored as TypeScript types in `@cantre/data-client`" now reads "defined in `@cantre/core` and reused by `@cantre/data-client`". |
 | M3 Decision 2: heading filter | Applies only when speed is above `headingMinSpeedMps` (3 m/s) and a heading is present; drops a candidate whose track bearing differs from the heading by more than `headingToleranceDeg` (30), axially (modulo 180, "direction-agnostic"). If it would drop every candidate it is not applied (`HEADING_INCONSISTENT`). Thresholds experimental and unevaluated. Amended by R22: it acts only within the position-based set and not under a lock. |
 | M3 Decision 3: continuity | The previous chain resolves an ambiguity only when it is in the indistinguishable set (`CONTINUITY`); when it is in the radius but outside the set it is held for under `continuityMaxMs` (5000 ms) from the first contradicting fix (`CONTINUITY_HOLD`), then the evidence wins; never across a stale gap, a non-matched result or the radius. 5000 ms is experimental and unevaluated. Amended by R23 (no hold against a different railway) and R24 (never seeded by a lock). |
-| M3 Decision 4: candidates | One candidate per chain (best projection onto its whole geometry) plus one per unchained segment; a segment candidate has no `s` and never a milepost. Ambiguity groups are keyed by (subdivision NID, operator set). Amended by R26 (point candidates) and R27 (one candidate per pass). |
+| M3 Decision 4: candidates | One candidate per chain (best projection onto its whole geometry) plus one per unchained segment; a segment candidate has no `s` and never a milepost. Ambiguity groups are keyed by (subdivision NID, operator set). Amended by R26 (point candidates) and R27 (one candidate per pass). From pipeline 0.2.0 both kinds of track name the operator in the same way (R35). |
 | M3 Decision 5: partial coverage | The search disk counts as covered when its bounding box, inflated by the radius, lies inside the union of unbuffered tile bounds. Not covered with one route: `AMBIGUOUS_ROUTE` (`PARTIAL_COVERAGE`); outside every tile: `NO_COVERAGE`. |
 | M3 Decision 6: diamond rule | A diamond within the search radius, along-track, of a candidate blocks automatic selection (`AMBIGUOUS_ROUTE`, `DIAMOND_NEARBY`) even when one line is closer, unless a user lock resolves it. |
 | M3 Decision 7: locks | Only candidates inside a chain or subdivision lock are eligible. A lock whose best candidate is missing or outside the set gives `LOCK_CONFLICT` with the lock kept and no milepost; only `unlock` clears a lock; a lock never changes the reported accuracy. |
@@ -277,6 +520,16 @@ no deployment, no public release and no new bulk data acquisition.
 | M3 ruling R28: decoder rejects what the matcher cannot use | `networkFromTiles` throws `INVALID_TILE` with the path for an interval that fails `validateInterval`, a chain `sMm` that decreases and a vertex outside the Canada envelope, so `reduce` never throws on a decoded network (spec section 8: corrupt tiles are rejected loudly). Costs rejecting a whole load for one bad record. |
 | M3 ruling R29: lock by piece or base id | A chain lock matches a candidate whose `chainId` or `chainBaseId` equals the lock's `chainId`, so a UI that passes back `chosen.chainId` (for example `id#2`) never gets a permanent `LOCK_CONFLICT`. |
 | M3 ruling R30: no win by heading elimination | The heading filter applies only if at least one member of I that has a bearing agrees with the heading; otherwise it is not applied (`HEADING_INCONSISTENT`). A point candidate (no bearing) stays beside an agreeing track. Before, a CN line 2 m away (bearing 0) and a CPKC point siding 6 m away with heading 90 at 10 m/s gave `MATCHED` on the point; now `AMBIGUOUS_ROUTE`. Owner approved 2026-10-25. Costs a little heading help where only point candidates remain. |
+| Ruling R31: close anchors need a plausible jump | Amends M2 decision 3. Two neighbouring anchors calibrate the track between them only when mileage and track length differ by no more than `slope_tolerance` (0.15) times the longer of their spacing and `slope_min_span_m` (800 m): unchanged from 800 m up, 120 m below it. Spec section 5.5 never exempted close anchors. The exemption was for 0.01 mi rounding, which explains about 16 m between two anchors, but it also let any jump through, and mileposts were interpolated across changes of mileage system. Pipeline 0.2.0; evidence in [the December 24 entry](#production-readiness-audit--2026-12-24). Experimental. Amended by R32: never more than 1 mile. |
+| Ruling R32: a limit in miles, and postings that both neighbours contradict | Amends R31. At any spacing, the mileage and the track length of two neighbouring anchors may differ by no more than `pair_max_error_mi` (1 mile), because 15 % of a long span is several miles. An anchor is also an outlier, even when its pairs pass the slope test, if it lies more than `outlier_min_deviation_mi` (0.25 mi) from the straight line between its two neighbours and their own disagreement with the track length is at most 1/`outlier_min_deviation_ratio` (a third) of that. A wrong posting leaves its neighbours in agreement. A real change in the length of the line shows between the neighbours too, so the anchor stays. Applied to one tier at a time (R39). Pipeline 0.2.0. Experimental. |
+| Ruling R33: one anchor for each pass of a crossing | Records of one crossing number merge into one anchor only when each lies within `crossing_merge_max_gap_m` (200 m) along the chain of the next one. Before, a chain that goes out on one track and comes back on another could merge two places far apart, or lose both to `ANCHOR_CONFLICT`. In the national data 653 numbers have several usable records on one chain: 564 have only gaps under 100 m, 81 have one over 2.3 km, and eight lie between. Pipeline 0.2.0. Experimental. |
+| Ruling R34: a line structure anchors at its middle | A bridge or tunnel stored as a line anchors at the middle of its length, no longer at its first vertex. The source does not say which end its mileage belongs to, and the order of the vertices means nothing. The middle halves the largest possible error. Pipeline 0.2.0. |
+| Ruling R35: chains name their operators in full | Chains carry the full name (`OPERATOENA`) in place of the mark (`OPERATORMK`), as unchained track already did. The matcher compares the two, so a siding had counted as another railway than its own main line. The mark cannot serve for both: several railways are marked `Unknown`, and two share `SRCL`. Pipeline 0.2.0; measured in [the December 24 entry](#production-readiness-audit--2026-12-24). |
+| Ruling R36: subdivision names in two languages | Amends M2 decision 7. The names of the two sources are compared without accents, and a French direction at the end counts as the English one. This lets the inventory confirm or replace the mileage of 471 more crossings, all in Quebec. 590 stay refused because the names really differ. Limit: names that differ only in accents, punctuation or digits count as equal. Pipeline 0.2.0. |
+| Ruling R37: a new vocabulary stops the build | Six coded fields decide what is chained, what gives a mileage and which structures and diamonds exist: `TRACKCLASS`, `STATUS`, `SUB1DISTY`, `SUB1UNITDI`, `STRUCTYPE` and `TRAJUNCTYP`. If five or more records of a layer hold a code in one of them that is not in the known list, the build stops with `SCHEMA_DRIFT`. Before, records with a reworded code silently stopped counting. Without its diamonds, the matcher would no longer hold back where two lines cross at grade. The limit is not a share of the layer, because some codes are rare: diamonds are 0.1 to 0.5 % of the junctions, 9 to 41 in each province that has any. The present files hold two unknown codes, both blank. The number five is a choice. Pipeline 0.2.0. |
+| Ruling R38: the map library is stored with the app | Amends M4 ruling P30, which left the library out of the installed app and cached it on first use. That cache missed the first visit on a slow connection and was deleted by every release. The app now installs 1.9 MiB in place of 0.3 MiB (uncompressed). The size gate still counts the library apart from the shell. |
+| Ruling R39: a lower tier neither protects a wrong anchor nor cuts a good stretch | Amends M2 ruling R18 and ruling R32. The outlier pass now takes the tiers one after the other, the best first, and judges an anchor only against its own and better tiers. Before, a marker post beside a wrong posting protected it, even where the postings on both sides agreed with each other. That kept 106 postings and 8 inventory mileages in use and cost the mileposts on 153 km. In 91 of these 114 cases all marker posts nearby side with the anchors on both sides, in 15 with the odd one, in 4 they are split, and in 4 there are none. Also, a marker post or station within 0.05 mi of the line between two better anchors may make the mileage finer, but no longer interrupt it: the one farthest from the line goes until the stretch is whole (`UNVERIFIED_DEVIATION`, 117 anchors, 47 km). An inventory mileage that contradicts one of its neighbours still interrupts the stretch. Pipeline 0.2.0. Experimental. |
+| Ruling R40: of two postings that contradict each other, the one farther off the line goes | Amends the order of the outlier pass. Two neighbours that contradict each other often share their worst pair, so the misfit that ranks them is the same number. Then the place along the chain decided, and a chain begins at an arbitrary end. Now the one farther from the straight line between its own two neighbours goes first. The national data have 5 such ties among 453 outliers, and two lines change. There the right posting had gone and the wrong one had stayed, with mileposts up to 0.24 mi off. The same calculation from the other end of every chain now gives the same mileposts within 0.05 mi. Before, five chains differed by more, up to 0.29 mi. One difference remains, also from before 0.2.0: 9.8 km on 11 chains, where the direction of the mileage changes, have a milepost from one end only. Pipeline 0.2.0. Experimental. |
 
 ## Hypothesis discipline
 

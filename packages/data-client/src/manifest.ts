@@ -2,7 +2,7 @@ import { DataClientError } from './errors.js';
 
 /**
  * The part of a national `cantre.manifest/1` (pipeline/schema/manifest.schema.json) the app needs.
- * Other keys (config, sources, per-province totals) are ignored here.
+ * Other keys (config, sources, most per-province totals) are ignored here.
  */
 
 /** A published file: `sha256` is of the gzip bytes exactly as served (hash before gunzip). */
@@ -16,6 +16,9 @@ export type FileRef = {
   /** Size of the file at `path` as served, bytes. */
   readonly gzipBytes: number;
 };
+
+/** The oldest and the newest year in which a province's track records were created or revised. */
+export type RecordYears = { readonly oldest: number; readonly newest: number };
 
 export type Manifest = {
   readonly schema: 'cantre.manifest/1';
@@ -34,6 +37,12 @@ export type Manifest = {
   readonly assetDetails: FileRef;
   /** NRWN package version of each province, by lower-case province code (may be empty). */
   readonly packageVersions: Readonly<Record<string, string>>;
+  /**
+   * How old the track records themselves are, by lower-case province code. `snapshotDate` is only
+   * the day of their download. A province whose records have no usable date is left out. The field
+   * is absent when that leaves none, as in every build from before pipeline 0.2.0.
+   */
+  readonly trackRecordYears?: Readonly<Record<string, RecordYears>>;
 };
 
 function invalid(problem: string): never {
@@ -61,6 +70,13 @@ function size(o: Readonly<Record<string, unknown>>, key: string, what: string): 
     return invalid(`${what}.${key} is not a non-negative integer`);
   }
   return v;
+}
+
+/** A range of years, or undefined when `raw` is not one. */
+function recordYears(raw: unknown): RecordYears | undefined {
+  const { oldest, newest } = (raw ?? {}) as { oldest?: unknown; newest?: unknown };
+  const isYear = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) > 0;
+  return isYear(oldest) && isYear(newest) && oldest <= newest ? { oldest, newest } : undefined;
 }
 
 /** A relative file path of plain segments (no scheme, no query, no `..`, no leading slash). */
@@ -91,8 +107,14 @@ function fileRef(raw: unknown, what: string): FileRef {
  * present; whether this app supports it is checked by `downloadSnapshot`, so an unsupported
  * format is its own error (`UNSUPPORTED_FORMAT`), not a broken manifest. Throws
  * `DataClientError('MANIFEST_INVALID')`.
+ *
+ * `from` matters only for `trackRecordYears`, which must be a range of years when present. From
+ * the server anything else is an error, like a bad package version. In a stored manifest, which
+ * was checked when it was downloaded, it can only be a form that another release of the app
+ * wrote. Nothing is calculated from the years, so they are left out and the saved data stay in
+ * use: refusing them would leave a user who is offline with no data at all.
  */
-export function parseManifest(json: unknown): Manifest {
+export function parseManifest(json: unknown, from: 'server' | 'storage' = 'server'): Manifest {
   const o = obj(json, 'manifest');
   if (o.schema !== 'cantre.manifest/1') {
     invalid("schema is not 'cantre.manifest/1'");
@@ -111,13 +133,18 @@ export function parseManifest(json: unknown): Manifest {
     return invalid('snapshotFormat is not a positive integer');
   }
   const packageVersions: Record<string, string> = {};
+  const trackRecordYears: Record<string, RecordYears> = {};
   if (o.provinces !== undefined) {
-    for (const [code, p] of Object.entries(obj(o.provinces, 'provinces'))) {
-      packageVersions[code] = text(
-        obj(p, `provinces.${code}`),
-        'packageVersion',
-        `provinces.${code}`,
-      );
+    for (const [code, raw] of Object.entries(obj(o.provinces, 'provinces'))) {
+      const what = `provinces.${code}`;
+      const p = obj(raw, what);
+      packageVersions[code] = text(p, 'packageVersion', what);
+      const years = recordYears(p.trackRecordYears);
+      if (years !== undefined) {
+        trackRecordYears[code] = years;
+      } else if (p.trackRecordYears !== undefined && from === 'server') {
+        invalid(`${what}.trackRecordYears is not a range of years`);
+      }
     }
   }
   return {
@@ -129,5 +156,6 @@ export function parseManifest(json: unknown): Manifest {
     snapshot: fileRef(o.snapshot, 'snapshot'),
     assetDetails: fileRef(o.assetDetails, 'assetDetails'),
     packageVersions,
+    ...(Object.keys(trackRecordYears).length > 0 && { trackRecordYears }),
   };
 }

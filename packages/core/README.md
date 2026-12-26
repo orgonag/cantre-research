@@ -94,7 +94,8 @@ separate.
 On top of the calculation functions, `@cantre/core` decides which track a fix is on. It is a
 pure reducer, `reduce(state, event)`, over an immutable state value: no I/O, no timers and no
 clock. Time enters only through each fix's timestamp and the `nowMs` argument to
-`currentResult`. Tile fetching, caching and version pinning are not here (M4); there is no UI.
+`currentResult`. Downloading, caching and version pinning are in
+[`@cantre/data-client`](../data-client/README.md); the UI is in `app/`.
 
 ### Matching API
 
@@ -233,7 +234,8 @@ changes which fixes are called ambiguous, so any change needs a new evidence run
 ### Reason codes
 
 `MatchReason` is a closed union of 24 `SCREAMING_SNAKE_CASE` codes; `Result.reasons` lists the
-ones that apply, in rule order, with no repeats. No free text. EN/FR message text comes with M4.
+ones that apply, in rule order, with no repeats. No free text: the English and French messages
+are in the app (`app/src/i18n/`).
 
 | Group | Codes |
 |---|---|
@@ -295,9 +297,12 @@ ones that apply, in rule order, with no repeats. No free text. EN/FR message tex
 ## Tests
 
 ```text
-npm test            # unit and property tests
-npm run coverage    # adds the coverage gate: lines 95, branches 90, functions 100
+npm test
+npm run coverage
 ```
+
+The second command also applies the coverage gate: 95 % of the lines, 90 % of the branches and
+every function of the packages.
 
 The scenario replays in `packages/core/test/scenarios/` drive the matching state machine through
 synthetic networks and the committed golden tiles and assert the full status sequence of each; a

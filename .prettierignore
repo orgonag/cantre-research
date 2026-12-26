@@ -8,6 +8,7 @@ package-lock.json
 fixtures/*.json
 pipeline/
 app/e2e/fixtures/
+packages/data-client/test/fixtures/
 test-results/
 playwright-report/
 

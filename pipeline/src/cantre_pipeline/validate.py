@@ -9,8 +9,9 @@ Rules (spec section 5; Decisions 1 and the quantisation constraint in the plan):
    (``VERTEX_DEDUPED``, info); a line left with fewer than two vertices is ``DEGENERATE_SEGMENT``.
 3. Node keys are taken from the **unquantised** end points, ``round(v / snap_deg)``, so topology
    is decided on the data as published (1e-7 degree is about 1 cm).
-4. Out-of-domain values for ``TRACKCLASS``, ``STATUS``, ``STRUCTYPE`` and ``TRAJUNCTYP`` pass
-   through and are audited ``UNKNOWN_DOMAIN_VALUE`` (info).
+4. Out-of-domain values of the coded fields (``schema_nrwn.DOMAINS``) pass through and are
+   audited ``UNKNOWN_DOMAIN_VALUE`` (info). Five or more of them in one field of a layer are
+   fatal (ruling R37).
 5. Repeated ``NID`` values are kept and audited ``DUPLICATE_NID`` (info, one line per record
    that shares the NID). A repeated ``TRACKSEGID`` gets the key suffix ``~1``, ``~2`` ... in
    file order among the kept segments (``DUPLICATE_SEGID``, info, on the suffixed ones).
@@ -28,12 +29,26 @@ from types import MappingProxyType
 
 from cantre_pipeline.audit import AuditReason, AuditRecord
 from cantre_pipeline.config import PipelineConfig
+from cantre_pipeline.errors import PipelineError
 from cantre_pipeline.geodesy import LatLon, assert_lat_lon
 from cantre_pipeline.model import LineFeature, Network, NodeKey, PointFeature, Segment
 from cantre_pipeline.reader import OPTIONAL_LAYERS, RawFeature, layer_published, read_layer
-from cantre_pipeline.schema_nrwn import DOMAINS, OPTIONAL_FIELDS, REQUIRED_FIELDS, parse_mileage
+from cantre_pipeline.schema_nrwn import (
+    DOMAINS,
+    OPTIONAL_FIELDS,
+    RECORD_DATE_FIELDS,
+    REQUIRED_FIELDS,
+    parse_mileage,
+    parse_record_year,
+)
 
 __all__ = ["load_network", "parse_mileage"]
+
+_DRIFT_MIN_RECORDS = 5
+"""This many unknown codes in one field of a layer mean that the publisher changed the vocabulary
+(module rule 4). Not a share of the layer: a code can matter and be rare. Of the junctions only 0.1
+to 0.5 % are diamonds, 9 or more in each province that has any. The 11 packages of 2026 hold two
+unknown codes in all."""
 
 
 def _nid(f: RawFeature) -> str:
@@ -135,6 +150,20 @@ def _identity_audit(layer: str, feats: list[RawFeature], audit: list[AuditRecord
                 audit.append(_info(layer, f, "UNKNOWN_DOMAIN_VALUE", f"{field}={value!r}"))
 
 
+def _check_codes(layer: str, feats: list[RawFeature]) -> None:
+    """Raise ``SCHEMA_DRIFT`` when a coded field holds several unknown codes (module rule 4)."""
+    for field, domain in DOMAINS.items():
+        values = [f.attrs[field] for f in feats if field in f.attrs]
+        unknown = Counter(v for v in values if v not in domain)
+        n = unknown.total()
+        if n >= _DRIFT_MIN_RECORDS:
+            raise PipelineError(
+                "SCHEMA_DRIFT",
+                f"{layer}: {n} of {len(values)} records have an unknown {field}, most often "
+                f"{unknown.most_common(1)[0][0]!r}. Check the source before extending DOMAINS.",
+            )
+
+
 def _second_subdivision(layer: str, f: RawFeature, audit: list[AuditRecord]) -> None:
     """Note a kept record that names a second subdivision (``SUBDI2*`` is ignored in v1).
 
@@ -168,6 +197,12 @@ def _accuracy(value: str) -> int | None:
     return v if v >= 0 else None
 
 
+def _record_years(feats: list[RawFeature]) -> tuple[int, ...]:
+    """Every year in which one of the records was created or revised, ascending, each once."""
+    years = {parse_record_year(f.attrs.get(name, "")) for f in feats for name in RECORD_DATE_FIELDS}
+    return tuple(sorted(year for year in years if year is not None))
+
+
 def _segments(
     feats: list[RawFeature], cfg: PipelineConfig, audit: list[AuditRecord]
 ) -> tuple[Segment, ...]:
@@ -199,7 +234,6 @@ def _segments(
                 status=a["STATUS"],
                 sub_nid=a["SUBDI1NID"],
                 sub_name=a["SUBDI1NAME"],
-                operator_mk=a["OPERATORMK"],
                 operator_name=a["OPERATOENA"],
                 owner=a["OWNERENA"],
                 use_type=a["USETYPE"],
@@ -299,6 +333,7 @@ def load_network(raw_dir: Path, province: str, cfg: PipelineConfig) -> Network:
         else:
             raw[layer] = read_layer(raw_dir, province, layer)
     for layer, feats in raw.items():
+        _check_codes(layer, feats)
         _identity_audit(layer, feats, audit)
     segments = _segments(raw["TRACK"], cfg, audit)
     crossings = _points("CROSSING", raw["CROSSING"], cfg, audit)
@@ -316,5 +351,6 @@ def load_network(raw_dir: Path, province: str, cfg: PipelineConfig) -> Network:
         structures_pt=structures_pt,
         structures_ln=structures_ln,
         junctions=junctions,
+        track_record_years=_record_years(raw["TRACK"]),
         audit=tuple(audit),
     )

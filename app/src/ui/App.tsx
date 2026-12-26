@@ -1,39 +1,36 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
-import { CoreInputError } from '@cantre/core';
-import type { Fix, Lock, NetworkAsset, NetworkView, Result } from '@cantre/core';
-import { DataClientError, ensureNetwork } from '@cantre/data-client';
-import type { AssetDetails, InstalledSnapshot, LoadedNetwork } from '@cantre/data-client';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { Lock, NetworkAsset, NetworkView, Result } from '@cantre/core';
 import { getLang, setLang, t } from '../i18n/index.js';
-import { errorCode, isFatalUncaught } from '../logic/errorCode.js';
+import type { MessageKey } from '../i18n/index.js';
+import type { AppSaved, AppUpdates } from '../logic/appUpdate.js';
+import { assetTitle } from '../logic/assetDetails.js';
+import { isFatalUncaught } from '../logic/errorCode.js';
 import { watchFixes } from '../logic/geolocation.js';
-import type { GeoLike } from '../logic/geolocation.js';
+import { gpsStateOf, positionTrouble } from '../logic/gps.js';
+import type { GpsState } from '../logic/gps.js';
 import { lockFlagIn } from '../logic/lockFlag.js';
-import {
-  IDLE,
-  DATA_BASE_URL,
-  dataClientDeps,
-  errorMessageKey,
-  offlineReducer,
-  readManifest,
-  runDownload,
-} from '../logic/offline.js';
-import type { ManifestResult, OfflineDeps } from '../logic/offline.js';
 import { directionTracker, present } from '../logic/present.js';
 import type { CardModel } from '../logic/present.js';
-import { mainlines, autoCandidate, referenceLabels, trackDistance } from '../logic/mainlines.js';
+import { mainlines, autoCandidate, referenceLabels } from '../logic/mainlines.js';
 import { MainlineChooser } from './MainlineChooser.js';
 import { activeCompany, companiesOf, companyIndex, companyLabel } from '../logic/companies.js';
 import { CompanyLayers } from './CompanyLayers.js';
 import { CompanyLabel } from './CompanyLabel.js';
 import { createSession } from '../logic/session.js';
-import type { Session } from '../logic/session.js';
-import { updateSettings } from '../logic/settings.js';
+import { counterWords, sentences } from '../logic/spoken.js';
+import type { Spoken } from '../logic/spoken.js';
+import { remedyFor } from '../logic/offline.js';
+import { SETTINGS_KEY, followSettings, updateSettings } from '../logic/settings.js';
 import type { Settings as SettingsValue } from '../logic/settings.js';
+import { lineName } from '../logic/tracks.js';
+import { fmt, shortDistance, trackDistance } from '../logic/units.js';
 import { onResume } from '../logic/visibility.js';
 import { Icon } from './Icon.js';
 import { MapPreview } from './MapPreview.js';
 import type { MapDestination } from '../logic/find.js';
 import { About } from './About.js';
+import { DataStatus, dataNoticeText } from './DataStatus.js';
+import { FeatureDetails } from './FeatureDetails.js';
 import { VisibleAssets } from './VisibleAssets.js';
 import { ASSET_KINDS, DEFAULT_ASSET_KINDS } from '../logic/visibleAssets.js';
 import { FindLocation } from './FindLocation.js';
@@ -41,12 +38,15 @@ import { Sheet } from './Sheet.js';
 import { WakeButton } from './WakeButton.js';
 import { BasemapSwitch } from './BasemapSwitch.js';
 import { LiveRegion } from './LiveRegion.js';
+import { fromMapLibrary } from './mapLibrary.js';
 import { MapView } from './MapView.js';
-import type { YouFix } from './MapView.js';
+import type { MapMessage, YouFix } from './MapView.js';
 import { OfflineData } from './OfflineData.js';
 import { RouteChooser } from './RouteChooser.js';
 import { Settings } from './Settings.js';
 import { StatusCard } from './StatusCard.js';
+import { useHeight } from './useHeight.js';
+import { useRailData } from './useRailData.js';
 
 /** The card is recomputed from the clock this often (ms). */
 const TICK_MS = 1000;
@@ -59,24 +59,6 @@ const EMPTY_NETWORK: NetworkView = {
   diamonds: [],
   assets: [],
 };
-
-/** The real data client, with the data folder next to the app (see `DATA_BASE_URL`). */
-const DEFAULT_DEPS: OfflineDeps = dataClientDeps();
-
-type Loaded = {
-  readonly session: Session;
-  readonly net: NetworkView;
-  readonly details: AssetDetails;
-  readonly snapshotDate: string;
-};
-
-type Phase =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly data: Loaded }
-  /** The user removed the cached data; the HUD offers Retry. */
-  | { readonly kind: 'firstRun' }
-  /** Something is installed but cannot be used (damaged or unreadable): remove it and start again. */
-  | { readonly kind: 'unavailable'; readonly code: string };
 
 type Screen =
   | 'main'
@@ -94,40 +76,48 @@ type View = {
   readonly model: CardModel;
   readonly direction: 'up' | 'down' | null;
   readonly result: Result;
-  readonly speedMps: number | null;
   readonly conflict: boolean;
-  readonly nowMs: number;
-  /** The last accepted fix for the "you" marker; null when none, or when it is historical. */
+};
+
+/** The GPS as the counter and the map show it. It does not wait for the rail data. */
+type Gps = {
+  readonly state: GpsState;
+  /** The last accepted fix, for the "you" marker. Null once it is historical (STALE), so an old
+   * fix is never drawn as the current position. */
   readonly fix: YouFix | null;
+  readonly speedMps: number | null;
+  /** When it was so. */
+  readonly nowMs: number;
+};
+
+const GPS_LABEL = {
+  live: 'hud.myGps',
+  waiting: 'hud.locating',
+  stale: 'hud.gpsStale',
+  blocked: 'hud.gpsBlocked',
+  failed: 'hud.gpsFailed',
+  clock: 'hud.gpsClock',
+  outside: 'hud.gpsOutside',
+} as const satisfies Record<GpsState, MessageKey>;
+/** What the user can do about it, where waiting does not help. */
+const GPS_HELP: Partial<Record<GpsState, MessageKey>> = {
+  blocked: 'hud.permission',
+  clock: 'hud.clockHelp',
+  outside: 'hud.outsideHelp',
 };
 
 /**
- * The fix for the "you" marker: the session's last accepted fix, hidden once it is historical
- * (STALE), so an old fix is never drawn as the current position.
- */
-function youFixOf(fix: Fix | null, status: string): YouFix | null {
-  return fix === null || ['STALE', 'NO_PERMISSION', 'NO_FIX'].includes(status)
-    ? null
-    : { lat: fix.lat, lon: fix.lon, accuracyM: fix.accuracyM };
-}
-
-/** True for the errors a failed load can show as a message (the rest go to the error boundary). */
-function isShownLoadError(error: unknown): boolean {
-  return error instanceof DataClientError || error instanceof CoreInputError;
-}
-
-/**
- * The map-first app. It automatically loads verified rail data alongside the
+ * The map-first app. It automatically loads verified rail data (`useRailData`) alongside the
  * geolocation watch, and re-renders the status card on each fix and once a second from
- * `session.result(Date.now())`. The app is the only place the clock is read.
+ * `session.result(Date.now())`.
  *
- * Without a usable cache it fetches the hosted snapshot. Data, Settings and About are
- * sheets reached from the menu; the matcher session and the geolocation watch keep running
- * underneath them.
+ * Data, Settings and About are sheets reached from the menu; the matcher session and the
+ * geolocation watch keep running underneath them.
  *
  * One settings object is held here and saved whole on every change (`updateSettings` merges into
- * the latest, never into a copy captured earlier). The active language is switched during render,
- * so every string on every screen follows the setting at once.
+ * the latest, never into a copy captured earlier), and it follows a change made in another
+ * window. The active language is switched during render, so every string on every screen follows
+ * the setting at once.
  *
  * Errors that happen outside rendering (a rejected promise, an uncaught event handler error)
  * are turned into a render-time throw, so the error boundary around the app shows them too.
@@ -135,15 +125,10 @@ function isShownLoadError(error: unknown): boolean {
 export function App(props: {
   readonly settings: SettingsValue;
   readonly lockClearedOnReload: boolean;
-  /** Test seam: how the network is loaded at start-up. Defaults to the data client. */
-  readonly load?: OfflineDeps['loadNetwork'];
-  /** Test seam: the device geolocation. Defaults to `navigator.geolocation`. */
-  readonly geo?: GeoLike | null;
-  /** Test seam: the data client. Defaults to the real one. */
-  readonly offline?: OfflineDeps;
+  /** Newer releases of the app itself. */
+  readonly updates: AppUpdates;
 }) {
-  const { lockClearedOnReload, load, geo } = props;
-  const deps = props.offline ?? DEFAULT_DEPS;
+  const { lockClearedOnReload, updates } = props;
 
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
@@ -166,50 +151,80 @@ export function App(props: {
   }
   useEffect(() => {
     document.documentElement.lang = settings.lang;
+    document.title = t('app.pageTitle');
   }, [settings.lang]);
 
   const [asyncError, setAsyncError] = useState<unknown>(null);
-  const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [view, setView] = useState<View | null>(null);
   const tracker = useRef(directionTracker());
   const tickRef = useRef<(() => void) | null>(null);
   const kinds = settings.assetKinds ?? DEFAULT_ASSET_KINDS;
-  const [assets, setAssets] = useState<readonly NetworkAsset[]>([]);
+  /** The assets drawn on the map; null until it has reported them. */
+  const [assets, setAssets] = useState<readonly NetworkAsset[] | null>(null);
   const [selectedAsset, setSelectedAsset] = useState<string | null>(null);
   const [following, setFollowing] = useState(true);
   const [recenter, setRecenter] = useState(0);
-  const [attempt, setAttempt] = useState(0);
   const [gpsAttempt, setGpsAttempt] = useState(0);
-  const [removal, setRemoval] = useState<'idle' | 'removing' | 'failed'>('idle');
   // A tiny empty-network session validates and retains only the latest fix during loading.
   const [liveSession] = useState(() => createSession(EMPTY_NETWORK, '', lockFlagIn()));
+  const [positions] = useState(positionTrouble);
+  const [gps, setGps] = useState<Gps>(() => ({
+    state: 'waiting',
+    fix: null,
+    speedMps: null,
+    nowMs: Date.now(),
+  }));
   const [destination, setDestination] = useState<MapDestination | null>(null);
   const [review, setReview] = useState<{ target: MapDestination; text: string | undefined } | null>(
     null,
   );
-  const [mapFailed, setMapFailed] = useState(false);
+  const [mapMessage, setMapMessage] = useState<MapMessage | null>(null);
+  const mapFailed = mapMessage?.text === 'map.loadFailed';
   const [tapOpen, setTapOpen] = useState(false);
-  const [earlyFix, setEarlyFix] = useState<YouFix | null>(null);
-  const [percent, setPercent] = useState<number | null>(null);
-  const [detailsState, setDetailsState] = useState<'pending' | 'ready' | 'failed'>('pending');
-  const detailsRetry = useRef<(() => Promise<LoadedNetwork>) | null>(null);
   const sheetOpener = useRef<HTMLElement | null>(null);
+  const counter = useRef<HTMLDivElement>(null);
+  // The zoom buttons belong to the map library, so they do not stand in the column with these
+  // three. They get the space that is left between them.
+  const tools = useRef<HTMLDivElement>(null);
+  const buttons = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
+  useHeight(tools, '--tools');
+  useHeight(buttons, '--buttons');
+  useHeight(dock, '--dock');
   const [screen, setScreen] = useState<Screen>('main');
-  const [offline, dispatchOffline] = useReducer(offlineReducer, IDLE);
-  const [manifest, setManifest] = useState<ManifestResult | null>(null);
-  const [installed, setInstalled] = useState<InstalledSnapshot | null>(null);
+  /** Layers was opened to turn roads and places on. */
+  const [askBasemap, setAskBasemap] = useState(false);
   const [reloadNotice, setReloadNotice] = useState(lockClearedOnReload);
+  const [wakeFailed, setWakeFailed] = useState(false);
   const [updateNotice, setUpdateNotice] = useState(false);
+  const [newVersion, setNewVersion] = useState(false);
+  const [appSaved, setAppSaved] = useState<AppSaved>('pending');
+  useEffect(
+    () =>
+      updates.onReady(() => {
+        setNewVersion(true);
+      }),
+    [updates],
+  );
+  useEffect(() => updates.onSaved(setAppSaved), [updates]);
 
-  /** Runs async work from an event handler; an unexpected failure goes to the error boundary. */
-  const guard = (work: Promise<unknown>): void => {
-    work.catch((error: unknown) => {
-      setAsyncError(error);
-    });
-  };
+  // Another window (a browser tab beside the installed app, for example) changed the settings.
+  useEffect(() => {
+    const follow = (event: StorageEvent): void => {
+      if (event.key !== SETTINGS_KEY) return;
+      settingsRef.current = followSettings(settingsRef.current);
+      setSettings(settingsRef.current);
+    };
+    window.addEventListener('storage', follow);
+    return () => {
+      window.removeEventListener('storage', follow);
+    };
+  }, []);
 
   useEffect(() => {
     const onFailure = (event: ErrorEvent | PromiseRejectionEvent): void => {
+      // The counter does not need the map, which deals with the errors of its library itself.
+      if (fromMapLibrary(event)) return;
       const value: unknown = 'reason' in event ? event.reason : event.error;
       if (!isFatalUncaught(value)) {
         // No value, so no code: a typed non-fatal note in the local console only (nothing is
@@ -230,110 +245,41 @@ export function App(props: {
   // Startup, repair and updates must all use the same session as the GPS callback.
   // Re-evaluate the actual fix (including its original timestamp) on the new network.
   // A prior result, direction or route lock cannot be transferred to different data.
-  const switchNetwork = (net: NetworkView, datasetVersion: string): void => {
+  const switchNetwork = (net: NetworkView, build: string): void => {
     const { lastFix, permission, result } = liveSession.state;
-    if (liveSession.state.datasetVersion !== datasetVersion) {
+    if (liveSession.state.build !== build) {
       tickRef.current = null;
       tracker.current = directionTracker();
       setDestination(null);
       setReview(null);
       setView(null);
-      liveSession.replaceNetwork(net, datasetVersion);
+      liveSession.replaceNetwork(net, build);
       if (permission === 'denied') liveSession.dispatch({ type: 'permission', state: 'denied' });
       else if (lastFix !== null) liveSession.dispatch({ type: 'fix', fix: lastFix });
       else if (result.reasons.includes('LOCATION_UNAVAILABLE'))
         liveSession.dispatch({ type: 'locationError', code: 'UNAVAILABLE' });
     }
   };
-  const activate = (loaded: LoadedNetwork, complete = true): void => {
-    if (complete) {
-      detailsRetry.current = null;
-      setDetailsState('ready');
-    }
-    setEarlyFix(null);
-    const { net, datasetVersion, details, snapshotDate } = loaded;
-    switchNetwork(net, datasetVersion);
-    setRemoval('idle');
-    setUpdateNotice(liveSession.state.lockClearedByUpdate);
-    setInstalled(loaded.installed);
-    setPhase({ kind: 'ready', data: { session: liveSession, net, details, snapshotDate } });
-  };
-
-  // A verified snapshot is enough to search and follow. Keep its immutable network
-  // active even when supplementary records fail. Never cache a partial installation.
-  useEffect(() => {
-    let cancelled = false;
-    setPhase({ kind: 'loading' });
-    setDetailsState('pending');
-    detailsRetry.current = null;
-    setPercent(null);
-    const startup = load
-      ? load()
-      : ensureNetwork(DATA_BASE_URL, undefined, {
-          onTracks: (tracks) => {
-            if (!cancelled) activate(tracks, false);
-          },
-          onProgress: ({ receivedBytes, totalBytes }) => {
-            // Throttle rerenders to whole percent changes across both compressed files.
-            if (!cancelled && totalBytes > 0)
-              setPercent(Math.floor((100 * receivedBytes) / totalBytes));
-          },
-          onDetailsFailed: (retry) => {
-            if (!cancelled) detailsRetry.current = retry;
-          },
-        });
-    void startup
-      .then((loaded) => {
-        if (!cancelled) activate(loaded);
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        if (detailsRetry.current) setDetailsState('failed');
-        else if (isShownLoadError(error)) setPhase({ kind: 'unavailable', code: errorCode(error) });
-        else setAsyncError(error);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [load, attempt]);
-  const retryDetails = () => {
-    const retry = detailsRetry.current;
-    if (!retry) return;
-    detailsRetry.current = null;
-    setDetailsState('pending');
-    void retry()
-      .then((loaded) => {
-        activate(loaded);
-      })
-      .catch(() => {
-        detailsRetry.current = retry;
-        setDetailsState('failed');
-      });
-  };
-
-  // The manifest: needed for the first-run button's size, and for the Offline data screen's
-  // "Update data". It is the same small file for everyone; it carries no position.
-  const checkManifest = (): void => {
-    setManifest(null);
-    guard(
-      readManifest(deps).then((result) => {
-        setManifest(result);
-      }),
-    );
-  };
-  useEffect(() => {
-    if (phase.kind === 'firstRun' || screen === 'offline') {
-      checkManifest();
-    }
-    // `checkManifest` only reads `deps`; it is re-run when the screen or first-run state changes.
-  }, [phase.kind === 'firstRun', screen === 'offline']);
-
-  // Leaving a screen forgets a finished or failed download, so an old error does not linger.
-  useEffect(() => {
-    dispatchOffline({ type: 'reset' });
-  }, [screen]);
-
-  const data = phase.kind === 'ready' ? phase.data : null;
+  const rail = useRailData({
+    onNetwork: (loaded) => {
+      if (loaded !== null) {
+        switchNetwork(loaded.net, loaded.build);
+        setUpdateNotice(liveSession.state.lockClearedByUpdate);
+        return;
+      }
+      switchNetwork(EMPTY_NETWORK, '');
+      liveSession.dismissNotice();
+      setView(null);
+      setDestination(null);
+      setUpdateNotice(false);
+      setScreen('main');
+    },
+    onError: setAsyncError,
+    sheetOpen: screen === 'offline',
+    appSaved,
+  });
+  const { data } = rail;
+  const details = rail.details === 'ready' ? (data?.details ?? null) : null;
   const availableKinds = useMemo(() => {
     const present = new Set(data?.net.assets.map((asset) => asset.kind));
     return ASSET_KINDS.filter((kind) => present.has(kind));
@@ -345,7 +291,7 @@ export function App(props: {
   useEffect(
     () =>
       watchFixes(
-        geo,
+        undefined,
         Date.now,
         (event) => {
           const nowMs = Date.now();
@@ -354,12 +300,17 @@ export function App(props: {
           if (event.type === 'fix' && liveSession.result(nowMs).status === 'STALE') {
             tracker.current = directionTracker();
           }
-          if (liveSession.dispatch(event, nowMs) === null) tickRef.current?.();
+          const refused = liveSession.dispatch(event, nowMs);
+          if (event.type === 'fix') positions.heard(event.fix, refused, nowMs);
+          tickRef.current?.();
         },
-        undefined,
+        () => {
+          positions.future();
+          tickRef.current?.();
+        },
         liveSession.state.permission,
       ),
-    [geo, gpsAttempt, liveSession],
+    [gpsAttempt, liveSession, positions],
   );
 
   // Recompute the card from the clock: once a second, and when the page becomes visible again,
@@ -369,13 +320,18 @@ export function App(props: {
     const tick = (): void => {
       const nowMs = Date.now();
       const result = liveSession.result(nowMs);
-      if (!data) {
-        // GPS readiness and railway-data readiness are independent. Use the
-        // same stale and permission checks even during a slow first download.
-        setEarlyFix(youFixOf(liveSession.state.lastFix, result.status));
-        return;
-      }
-      const { session, net, snapshotDate } = data;
+      // GPS readiness and railway-data readiness are independent. The same stale and
+      // permission checks hold during a slow first download.
+      const state = gpsStateOf(result, positions.trouble);
+      const fix = state === 'live' ? liveSession.state.lastFix : null;
+      setGps({
+        state,
+        fix: fix && { lat: fix.lat, lon: fix.lon, accuracyM: fix.accuracyM },
+        speedMps: fix?.speedMps ?? null,
+        nowMs,
+      });
+      if (!data) return;
+      const { net, snapshotDate } = data;
       const dir = tracker.current.update(result);
       const current = settingsRef.current;
       setView({
@@ -389,14 +345,8 @@ export function App(props: {
               ? 'up'
               : 'down',
         result,
-        speedMps:
-          youFixOf(session.state.lastFix, result.status) === null
-            ? null
-            : (session.state.lastFix?.speedMps ?? null),
         model: present(result, net, current, { snapshotDate }),
         conflict: result.status === 'LOCK_CONFLICT',
-        nowMs,
-        fix: youFixOf(session.state.lastFix, result.status),
       });
     };
     tickRef.current = tick;
@@ -408,7 +358,7 @@ export function App(props: {
       clearInterval(timer);
       stopResume();
     };
-  }, [data?.net, liveSession]);
+  }, [data?.net, liveSession, positions]);
   useEffect(() => {
     tickRef.current?.();
   }, [settings]);
@@ -419,12 +369,14 @@ export function App(props: {
 
   const choose = (lock: Lock): void => {
     // The user's explicit choice locks the route. The matcher never switches on its own.
-    data?.session.lock(lock);
+    liveSession.lock(lock);
+    setReloadNotice(false);
+    setUpdateNotice(false);
     tickRef.current?.();
     if (screen === 'route') setScreen('main');
   };
   const unlock = (): void => {
-    data?.session.unlock();
+    liveSession.unlock();
     tickRef.current?.();
   };
   const changeSettings = (change: Partial<SettingsValue>): void => {
@@ -439,54 +391,6 @@ export function App(props: {
     setSelectedAsset(null);
     setFollowing(false);
     setScreen('main');
-  };
-
-  // First run or update: download, verify, then use the new network. A failure leaves the
-  // current network and session untouched (Review Focus 4). An update to a new dataset version
-  // keeps the session but clears any route lock, and says so (Review Focus 5, D6).
-  // A transfer can outlive its sheet. Never launch a competing cache write
-  // or removal after the user closes (or reopens) the panel.
-  const transferBusy =
-    offline.kind === 'downloading' || offline.kind === 'verifying' || removal === 'removing';
-  const download = (): void => {
-    if (manifest?.kind !== 'manifest' || transferBusy) {
-      return;
-    }
-    guard(
-      runDownload(deps, manifest.manifest, dispatchOffline).then((loaded) => {
-        if (loaded === null) {
-          return;
-        }
-        activate(loaded);
-      }),
-    );
-  };
-
-  // Remove data: delete the cached snapshot and return to first run.
-  const remove = (): void => {
-    if (transferBusy) return;
-    guard(
-      (async () => {
-        setRemoval('removing');
-        try {
-          await deps.removeSnapshot();
-        } catch {
-          // A failed deletion leaves the running network and route lock usable.
-          setRemoval('failed');
-          return;
-        }
-        setRemoval('idle');
-        switchNetwork(EMPTY_NETWORK, '');
-        liveSession.dismissNotice();
-        setInstalled(null);
-        setView(null);
-        setDestination(null);
-        setUpdateNotice(false);
-        setManifest(null);
-        setPhase({ kind: 'firstRun' });
-        setScreen('main');
-      })(),
-    );
   };
 
   const menu = (target: Screen, label: string) => (
@@ -506,18 +410,21 @@ export function App(props: {
   const company = activeCompany(data?.net ?? EMPTY_NETWORK, settings.company);
   const filteredCompany = companies.find((c) => c.id === company);
   const result = view?.result;
-  const fix = data ? (view?.fix ?? null) : earlyFix;
+  const { fix } = gps;
   const live = fix !== null;
   const preferred = autoCandidate(result);
   const mainlineSearch = useMemo(
-    () =>
-      data && view?.fix ? mainlines(data.net, view.fix, result?.lock ?? null, preferred) : null,
-    [data?.net, view?.fix?.lat, view?.fix?.lon, view?.fix?.accuracyM, result?.lock, preferred],
+    () => (data && result && fix ? mainlines(data.net, fix, result.lock, preferred) : null),
+    [data?.net, result === undefined, fix?.lat, fix?.lon, fix?.accuracyM, result?.lock, preferred],
   );
-  const reference = referenceLabels(mainlineSearch, result, settings.units);
+  const reference = referenceLabels(
+    data?.net ?? EMPTY_NETWORK,
+    mainlineSearch,
+    result,
+    settings.units,
+  );
   const nearest = mainlineSearch?.selected ?? null;
   const nearestMp = nearest?.milepost?.kind === 'calibrated' ? nearest.milepost.mp : null;
-  const numeric = nearestMp;
   // Strict-matcher direction belongs only to the same chain, never a different projected mainline.
   const mainlineDirection =
     nearest &&
@@ -526,18 +433,12 @@ export function App(props: {
     result.chosen.s === nearest.candidate.s
       ? view?.direction
       : null;
-  const number = (n: number, digits = 0) =>
-    new Intl.NumberFormat(settings.lang, {
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    }).format(n);
-  // 1 international foot = 0.3048 m; 1 international mile = 1609.344 m.
-  const speed = view?.speedMps;
+  // 1 international mile = 1609.344 m.
   const speedText =
-    speed === null || speed === undefined || speed < 0
-      ? '—'
-      : number(speed * (settings.units === 'mi' ? 3600 / 1609.344 : 3.6));
-  const accuracyText = live ? number(fix.accuracyM / (settings.units === 'mi' ? 0.3048 : 1)) : '—';
+    gps.speedMps === null
+      ? null
+      : fmt(gps.speedMps * (settings.units === 'mi' ? 3600 / 1609.344 : 3.6), 0);
+  const accuracy = live ? shortDistance(fix.accuracyM, settings.units) : null;
 
   const tappedAsset = useMemo(
     () =>
@@ -547,14 +448,16 @@ export function App(props: {
     [data?.net, selectedAsset],
   );
   const inspecting = tapOpen || (screen === 'assets' && !!tappedAsset);
-  const gpsLabel =
-    result?.status === 'STALE'
-      ? 'hud.gpsStale'
-      : result?.status === 'NO_PERMISSION'
-        ? 'hud.gpsBlocked'
-        : result?.reasons.includes('LOCATION_UNAVAILABLE')
-          ? 'hud.gpsFailed'
-          : 'hud.locating';
+  const unverified = nearest?.tier === 'unverified' ? [t('mainline.unverified')] : [];
+  const about = [...reference.about, ...unverified];
+  const warned = useRef(about);
+  // A warning comes in above the milepost. Show each new one, also in a card that was scrolled down.
+  useEffect(() => {
+    if (about.some((text) => !warned.current.includes(text))) counter.current?.scrollTo(0, 0);
+    warned.current = about;
+  }, [about.join()]);
+  const gpsLabel = GPS_LABEL[gps.state];
+  const gpsHelp = GPS_HELP[gps.state];
   const retryGps = () => {
     setGpsAttempt((n) => n + 1);
   };
@@ -562,31 +465,44 @@ export function App(props: {
     setReview(null);
     setScreen('find');
   };
-  const detailNotice =
-    data &&
-    detailsState !== 'ready' &&
-    (detailsState === 'pending' ? (
-      <p role="status">
-        {t('hud.partial')} {percent !== null && String(percent) + '%'}
-      </p>
-    ) : (
-      <button type="button" onClick={retryDetails}>
-        {t('hud.degraded')}
-      </button>
-    ));
+  /** What to say about the rail data, on the main screen and in the sheets that need it. */
+  const dataStatus = (
+    <DataStatus
+      rail={rail}
+      onOpenData={() => {
+        setScreen('offline');
+      }}
+      onUpdateApp={updates.apply}
+    />
+  );
+  /** In a browser that is too old, another try for the map is no help either. */
+  const tooOld = rail.notice?.kind === 'failed' && remedyFor(rail.notice.code) === 'none';
   const distance = nearest
     ? t('hud.trackDistance', trackDistance(nearest.candidate.residualM, settings.units))
     : '';
   const routeName =
-    nearest?.candidate.subdivisionName ?? (result?.lock ? model?.lockText : null) ?? t('hud.route');
-  const summary = nearest
-    ? t('hud.detailSummary', {
-        route: routeName,
-        milepost:
-          numeric === null ? t('hud.noTrackMp') : t('card.mp', { value: number(numeric, 3) }),
+    (nearest ? lineName(nearest.candidate.subdivisionName) : result?.lock && model?.lockText) ??
+    t('hud.route');
+  const operators = nearest ? companiesOf(nearest.candidate.operator.split('+')) : [];
+  /** What is wrong with the GPS, and the last known milepost. */
+  const gpsWords = sentences([
+    t(gpsLabel),
+    gpsHelp ? t(gpsHelp) : '',
+    (model?.historical && model.mpText) || '',
+  ]);
+  /** The counter in words. Without data, only what is wrong with the GPS. */
+  const spoken: Spoken | null = nearest
+    ? counterWords({
+        line: routeName,
+        mp: nearestMp,
+        reference: reference.warning !== '',
         distance,
+        warnings: [...reference.warnings, ...unverified],
+        about,
       })
-    : '';
+    : live
+      ? view && { text: sentences([t('mainline.none')]), state: 'none', mp: null }
+      : { text: gpsWords, state: gpsWords, mp: null, soon: gps.state === 'waiting' };
 
   const title =
     screen === 'settings'
@@ -601,7 +517,7 @@ export function App(props: {
               ? t('find.heading')
               : screen === 'assets'
                 ? tappedAsset
-                  ? (tappedAsset.name ?? t(`asset.kind.${tappedAsset.kind}`))
+                  ? assetTitle(tappedAsset, details)
                   : t('hud.assets')
                 : screen === 'details'
                   ? t('hud.details')
@@ -610,12 +526,14 @@ export function App(props: {
                     : t('hud.menu');
   return (
     <main
-      class={`rail-app ${following ? 'is-following' : 'is-exploring'} ${inspecting ? 'is-inspecting' : ''} ${destination ? 'has-destination' : ''}`}
+      class={`rail-app ${following ? '' : 'is-exploring'} ${inspecting ? 'is-inspecting' : ''}`}
       onClickCapture={(event) => {
         // Safari does not focus buttons on pointer click. Remember the actual opener
         // so closing a modal restores focus consistently for mouse, touch and keyboard.
-        if (screen === 'main' && event.target instanceof Element) {
-          sheetOpener.current = event.target.closest('button');
+        // The panel of a tapped feature leaves the buttons beside it in use.
+        const { target } = event;
+        if (target instanceof Element && target.closest('[role=dialog]') === null) {
+          sheetOpener.current = target.closest('button');
           // Native dialog dismissal can restore the previously focused element
           // after our own close handler. Keep both focus targets identical.
           sheetOpener.current?.focus({ preventScroll: true });
@@ -627,11 +545,12 @@ export function App(props: {
         net={data?.net ?? EMPTY_NETWORK}
         fix={fix}
         destination={destination}
-        onMapFailed={setMapFailed}
+        onMessage={setMapMessage}
         onInspect={setTapOpen}
         basemap={settings.basemap}
         kinds={kinds}
         company={company}
+        units={settings.units}
         onAssets={setAssets}
         onAssetTap={(id) => {
           setFollowing(false);
@@ -649,44 +568,57 @@ export function App(props: {
         }}
         recenter={recenter}
       />
-      <div class="map-tools">
-        <div class="search-bar">
+      <div class="hud-column">
+        <div class="map-tools" ref={tools}>
+          <div class="search-bar">
+            <button
+              class="menu-button"
+              type="button"
+              aria-label={t('hud.menu')}
+              onClick={() => {
+                setScreen('menu');
+              }}
+            >
+              <Icon name="menu" />
+            </button>
+            <button class="quick-find" type="button" disabled={!data} onClick={openSearch}>
+              <Icon name="search" />
+              <span>{t('lookup.find')}</span>
+            </button>
+          </div>
           <button
-            class="menu-button"
             type="button"
-            aria-label={t('hud.menu')}
+            class="layer-button"
+            aria-label={
+              filteredCompany
+                ? `${t('hud.layers')}: ${companyLabel(filteredCompany)}`
+                : t('hud.layers')
+            }
+            title={t('hud.layers')}
             onClick={() => {
-              setScreen('menu');
+              setScreen('layers');
             }}
           >
-            <Icon name="menu" />
-          </button>
-          <button class="quick-find" type="button" disabled={!data} onClick={openSearch}>
-            <Icon name="search" />
-            {t('lookup.find')}
+            <Icon name="layers" />
+            {filteredCompany && (
+              <span class="hud-filter-label">{companyLabel(filteredCompany)}</span>
+            )}
           </button>
         </div>
-        <button
-          type="button"
-          class="layer-button"
-          aria-label={t('hud.layers') + ' ▴'}
-          title={t('hud.layers')}
-          aria-describedby={filteredCompany ? 'map-company-filter' : undefined}
-          onClick={() => {
-            setScreen('layers');
-          }}
-        >
-          <Icon name="layers" />
-          {filteredCompany && (
-            <span id="map-company-filter" class="hud-filter-label">
-              {companyLabel(filteredCompany)}
-            </span>
+        <div class="map-notices" role="status">
+          {mapMessage && !tooOld && (
+            <div class={`map__status ${mapMessage.retry ? 'notice' : ''}`}>
+              <span>{t(mapMessage.text)}</span>
+              {mapMessage.retry && (
+                <button type="button" onClick={mapMessage.retry}>
+                  {t('hud.retry')}
+                </button>
+              )}
+            </div>
           )}
-        </button>
-      </div>
-      <div class="hud-dock">
-        <div class="hud-controls">
-          <WakeButton />
+        </div>
+        <div class="hud-controls" ref={buttons}>
+          <WakeButton onFailed={setWakeFailed} />
           {!settings.basemap && (
             <button
               class="hud-basemap"
@@ -694,6 +626,7 @@ export function App(props: {
               title={t('hud.background')}
               type="button"
               onClick={() => {
+                setAskBasemap(true);
                 setScreen('layers');
               }}
             >
@@ -704,7 +637,7 @@ export function App(props: {
           <button
             type="button"
             class="hud-recenter"
-            aria-label={t('hud.recenter')}
+            title={t('hud.recenter')}
             aria-pressed={following}
             disabled={!live || mapFailed}
             onClick={() => {
@@ -720,191 +653,222 @@ export function App(props: {
             <span>{t(following ? 'hud.myLocation' : 'hud.follow')}</span>
           </button>
         </div>
-        <section class="rail-hud" aria-label={t('app.statusHeading')}>
-          {data && destination && !inspecting && (
-            <MapPreview
-              key={
-                destination.kind === 'coordinates'
-                  ? 'coords'
-                  : destination.kind + destination.option.nid
-              }
-              net={data.net}
-              target={destination}
-              company={company}
-              onChange={showOnMap}
-              onReview={(text) => {
-                setReview({ target: destination, text });
-                setScreen('find');
-              }}
-              onLayers={() => {
-                setScreen('layers');
-              }}
-            />
-          )}
-          <div class="gps-panel">
-            <div class="hud-head">
-              <div class="hud-stats">
-                <span class={live ? 'hud-live' : 'hud-wait'}>
-                  {t(live ? 'hud.myGps' : result?.status === 'STALE' ? 'hud.stale' : 'hud.noFix')}
-                </span>
-                {nearest && (
-                  <span class="gps-kind">
-                    {t(reference.warning ? 'hud.referenceShort' : 'hud.calculatedShort')}
-                  </span>
+        <div class="hud-dock" ref={dock}>
+          <section class={`rail-hud ${data ? '' : 'is-empty'}`} aria-label={t('app.statusHeading')}>
+            <div class="rail-hud__body" ref={counter}>
+              {data && destination && !inspecting && (
+                <MapPreview
+                  key={
+                    destination.kind === 'coordinates'
+                      ? 'coords'
+                      : destination.kind + destination.option.nid
+                  }
+                  net={data.net}
+                  target={destination}
+                  company={company}
+                  onChange={showOnMap}
+                  onReview={(text) => {
+                    setReview({ target: destination, text });
+                    setScreen('find');
+                  }}
+                  onLayers={() => {
+                    setScreen('layers');
+                  }}
+                />
+              )}
+              <div class="gps-panel">
+                {/* Above the milepost that they qualify: a short window cuts off the end of the card. */}
+                {reference.warning && (
+                  <button
+                    class="hud-warning"
+                    type="button"
+                    onClick={() => {
+                      setScreen(reference.opens);
+                    }}
+                  >
+                    {reference.warning}
+                  </button>
                 )}
-                {!live && <span class="gps-kind">{t(gpsLabel)}</span>}
-              </div>
-              <button
-                class="hud-route"
-                type="button"
-                disabled={!data}
-                onClick={() => {
-                  setScreen('route');
-                }}
-                aria-label={t('hud.route') + (result?.lock || nearest ? ' · ' + routeName : '')}
-              >
-                <span class="route-name">
-                  {routeName}
-                  {mainlineDirection && (
+                {nearest && nearestMp === null && <div class="caution">{t('hud.noTrackMp')}</div>}
+                {nearest?.tier === 'unverified' && (
+                  <div class="caution">{t('mainline.unverified')}</div>
+                )}
+                {view && live && !nearest && <p class="caution">{t('mainline.none')}</p>}
+                {gpsHelp && <p class="caution">{t(gpsHelp)}</p>}
+                <div class="hud-head">
+                  <div class="hud-stats">
+                    <span class={live ? 'hud-live' : 'hud-wait'}>
+                      {t(live ? 'hud.myGps' : gps.state === 'stale' ? 'hud.stale' : 'hud.noFix')}
+                    </span>
+                    {nearestMp !== null && (
+                      <span class="gps-kind">
+                        {t(reference.warning ? 'hud.referenceShort' : 'hud.calculated')}
+                      </span>
+                    )}
+                    {!live && <span class="gps-kind">{t(gpsLabel)}</span>}
+                  </div>
+                  <button
+                    class="hud-route"
+                    type="button"
+                    disabled={!data}
+                    onClick={() => {
+                      setScreen('route');
+                    }}
+                  >
+                    <span class="route-name">
+                      {routeName}{' '}
+                      {mainlineDirection && (
+                        <>
+                          <span aria-hidden="true">{mainlineDirection === 'up' ? '↗' : '↘'}</span>
+                          <span class="visually-hidden">
+                            {t(
+                              mainlineDirection === 'up'
+                                ? 'asset.side.higherMp'
+                                : 'asset.side.lowerMp',
+                            )}
+                          </span>
+                        </>
+                      )}
+                    </span>
                     <span
+                      class={`route-mode ${result?.lock || (reference.mode && reference.mode !== t('mainline.auto')) ? 'is-long' : ''}`}
+                    >
+                      {result?.lock ? (
+                        <span class="hud-lock">
+                          <Icon name="lock" />
+                          <span>{reference.mode}</span>
+                        </span>
+                      ) : reference.mode && reference.mode !== t('mainline.auto') ? (
+                        <>
+                          <span class="mode-full">{reference.mode}</span>
+                          <span class="mode-brief">{t('hud.auto')}</span>
+                        </>
+                      ) : (
+                        t('hud.auto')
+                      )}
+                      <Icon name="down" />
+                    </span>
+                    {routeName !== t('hud.route') && (
+                      <span class="visually-hidden"> {t('hud.route')}</span>
+                    )}
+                  </button>
+                </div>
+                <div class="hud-value">
+                  <button
+                    class="hud-reading"
+                    type="button"
+                    aria-describedby="position-summary"
+                    onClick={() => {
+                      setScreen('details');
+                    }}
+                    disabled={!data}
+                  >
+                    {nearest && (
+                      <span class="mp-prefix" aria-hidden={nearestMp === null}>
+                        {getLang() === 'fr' ? 'PM' : 'MP'}
+                      </span>
+                    )}{' '}
+                    <span class="hud-mp" aria-hidden={nearestMp === null}>
+                      {nearestMp === null ? '—' : fmt(nearestMp, 3)}
+                    </span>
+                    <span class="visually-hidden">
+                      {' '}
+                      <span class="hud-caption">{reference.caption}</span> {t('hud.details')}
+                    </span>
+                  </button>
+                  <span class="visually-hidden" id="position-summary">
+                    {data === null && rail.notice !== null
+                      ? dataNoticeText(rail.notice)
+                      : spoken?.text}
+                  </span>
+                  {operators.length > 0 && (
+                    <div
+                      class="hud-company"
+                      role="group"
                       aria-label={t(
-                        mainlineDirection === 'up' ? 'asset.side.higherMp' : 'asset.side.lowerMp',
+                        operators.length > 1 ? 'card.label.operators' : 'card.label.operator',
                       )}
                     >
-                      {mainlineDirection === 'up' ? ' ↗' : ' ↘'}
-                    </span>
+                      {operators.map((c) => (
+                        <CompanyLabel key={c.id} company={c} compact />
+                      ))}
+                    </div>
                   )}
-                </span>
-                <span
-                  class={`route-mode ${result?.lock || (reference.mode && reference.mode !== t('mainline.auto')) ? 'is-long' : ''}`}
-                >
-                  {result?.lock ? (
-                    <span class="hud-lock">{reference.mode || t('hud.locked')}</span>
-                  ) : reference.mode && reference.mode !== t('mainline.auto') ? (
-                    reference.mode
-                  ) : (
-                    t('hud.auto')
+                  {!live && (data || gps.state !== 'waiting') && (
+                    <button type="button" class="retry-gps" onClick={retryGps}>
+                      {t('hud.retryGps')}
+                    </button>
                   )}
-                  <Icon name="down" />
-                </span>
-              </button>
-            </div>
-            <div class="hud-value">
-              <button
-                class="hud-reading"
-                type="button"
-                aria-label={t('hud.details')}
-                aria-describedby="position-summary"
-                onClick={() => {
-                  setScreen('details');
-                }}
-                disabled={!data}
-              >
-                {nearest && (
-                  <span class="mp-prefix" aria-hidden="true">
-                    {getLang() === 'fr' ? 'PM' : 'MP'}
-                  </span>
-                )}
-                <span class="hud-mp">{numeric !== null ? number(numeric, 3) : '—'}</span>
-                <span class="visually-hidden hud-caption">{reference.caption}</span>
-              </button>
-              <span class="visually-hidden" id="position-summary">
-                {summary || t(gpsLabel)} {reference.warning}
-              </span>
-              {nearest && (
-                <div class="hud-company" aria-label={t('company.heading')}>
-                  {companiesOf(nearest.candidate.operator.split('+')).map((c) => (
-                    <CompanyLabel key={c.id} company={c} compact />
-                  ))}
                 </div>
-              )}
-              {!live && data && (
-                <button type="button" class="retry-gps" onClick={retryGps}>
-                  {t('hud.retryGps')}
-                </button>
-              )}
-            </div>
-            {live && (
-              <div class="hud-metrics">
-                {nearest && <span class="hud-exploring">{distance}</span>}
-                <span class="accuracy">
-                  GPS ±{accuracyText} {t(settings.units === 'mi' ? 'unit.ft' : 'unit.m')}
-                </span>
-                {speedText !== '—' && (
-                  <span class="speed">
-                    {speedText} {t(settings.units === 'mi' ? 'hud.mph' : 'hud.kmh')}
-                  </span>
+                {accuracy && (
+                  <div class="hud-metrics">
+                    {nearest && <span class="hud-exploring">{distance}</span>}
+                    <span class="accuracy">
+                      GPS ±{accuracy.distance} {accuracy.unit}
+                    </span>
+                    {speedText !== null && (
+                      <span class="speed">
+                        {speedText} {t(settings.units === 'mi' ? 'hud.mph' : 'hud.kmh')}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-            {nearest && nearestMp === null && <div class="caution">{t('hud.noTrackMp')}</div>}
-            {nearest?.tier === 'unverified' && (
-              <div class="caution">{t('mainline.unverified')}</div>
-            )}
-            {reference.warning && (
-              <button
-                class="hud-warning"
-                type="button"
-                onClick={() => {
-                  setScreen('route');
-                }}
-              >
-                {reference.warning}
-              </button>
-            )}
-            {data && live && !nearest && <p class="caution">{t('mainline.none')}</p>}
-          </div>
-          {phase.kind === 'loading' && (
-            <div class="hud-notice" role="status">
-              {t('hud.loading')} {percent !== null && String(percent) + '%'}
+              {/* Always there, so that a screen reader hears each notice as it is added. */}
+              <div class="hud-notices" role="status" aria-atomic="false">
+                {dataStatus}
+                {!online && data && <div class="hud-notice">{t('hud.offline')}</div>}
+                {newVersion && (
+                  <div class="hud-notice">
+                    {t('app.updateReady')} {result?.lock && t('app.updateLock')}{' '}
+                    <button type="button" onClick={updates.apply}>
+                      {t('app.updateNow')}
+                    </button>
+                  </div>
+                )}
+                {wakeFailed && (
+                  <div class="hud-notice">
+                    {t('hud.wakeFailed')}{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWakeFailed(false);
+                      }}
+                    >
+                      {t('lock.dismiss')}
+                    </button>
+                  </div>
+                )}
+                {reloadNotice && (
+                  <button
+                    class="hud-notice"
+                    type="button"
+                    onClick={() => {
+                      setReloadNotice(false);
+                    }}
+                  >
+                    {t('lock.clearedOnReload')} · {t('lock.dismiss')}
+                  </button>
+                )}
+                {updateNotice && (
+                  <button
+                    class="hud-notice"
+                    type="button"
+                    onClick={() => {
+                      liveSession.dismissNotice();
+                      setUpdateNotice(false);
+                    }}
+                  >
+                    {t('lock.clearedByUpdate')} · {t('lock.dismiss')}
+                  </button>
+                )}
+              </div>
             </div>
-          )}
-          {(phase.kind === 'unavailable' || phase.kind === 'firstRun') && (
-            <div class="hud-notice" role="alert">
-              {t(phase.kind === 'unavailable' ? errorMessageKey(phase.code) : 'app.noDataBody')}
-              <button
-                type="button"
-                disabled={transferBusy}
-                onClick={() => {
-                  if (!transferBusy) setAttempt((n) => n + 1);
-                }}
-              >
-                {t('hud.retry')}
-              </button>
-            </div>
-          )}
-          {detailNotice}
-          {!online && (
-            <div role="status" class="hud-notice">
-              {t(data ? 'hud.offline' : 'hud.noNetwork')}
-            </div>
-          )}
-          {reloadNotice && (
-            <button
-              class="hud-notice"
-              type="button"
-              onClick={() => {
-                setReloadNotice(false);
-              }}
-            >
-              {t('lock.clearedOnReload')} · {t('lock.dismiss')}
-            </button>
-          )}
-          {updateNotice && (
-            <button
-              class="hud-notice"
-              type="button"
-              onClick={() => {
-                data?.session.dismissNotice();
-                setUpdateNotice(false);
-              }}
-            >
-              {t('lock.clearedByUpdate')} · {t('lock.dismiss')}
-            </button>
-          )}
-        </section>
+          </section>
+        </div>
       </div>
-      {view && <LiveRegion model={view.model} nowMs={view.nowMs} />}
+      {/* A new one for another language or other units: the text at once, and in the new words. */}
+      <LiveRegion key={`${settings.lang} ${settings.units}`} spoken={spoken} nowMs={gps.nowMs} />
       {screen !== 'main' && (
         <Sheet
           modal={!(screen === 'assets' && selectedAsset !== null)}
@@ -913,6 +877,7 @@ export function App(props: {
           onClose={() => {
             setScreen('main');
             setSelectedAsset(null);
+            setAskBasemap(false);
           }}
         >
           {screen === 'menu' && (
@@ -926,11 +891,13 @@ export function App(props: {
               {menu('about', t('nav.about'))}
             </nav>
           )}
-          {screen === 'route' && (
+          {/* These four need the data. Without it they say why there is none. */}
+          {!data && ['route', 'find', 'assets', 'details'].includes(screen) && dataStatus}
+          {screen === 'route' && data && (
             <>
               <p>{model?.lockText}</p>
               <MainlineChooser
-                net={data?.net ?? EMPTY_NETWORK}
+                net={data.net}
                 choices={mainlineSearch?.choices ?? []}
                 lock={result?.lock ?? null}
                 units={settings.units}
@@ -942,60 +909,63 @@ export function App(props: {
               />
             </>
           )}
-          {screen === 'find' &&
-            (data ? (
-              <>
-                {mapFailed && <p role="status">{t('hud.noMap')}</p>}
-                <FindLocation
-                  net={data.net}
-                  initial={review?.target}
-                  initialMpText={review?.text}
-                  {...(mapFailed ? {} : { onShowOnMap: showOnMap })}
-                />
-              </>
-            ) : (
-              <p>{t('hud.loading')}</p>
-            ))}
-          {screen === 'assets' &&
-            (view && data ? (
-              <>
-                {detailNotice}
+          {screen === 'find' && data && (
+            <>
+              {mapFailed && <p role="status">{t('hud.noMap')}</p>}
+              <FindLocation
+                net={data.net}
+                initial={review?.target}
+                initialMpText={review?.text}
+                units={settings.units}
+                {...(mapFailed ? {} : { onShowOnMap: showOnMap })}
+              />
+            </>
+          )}
+          {screen === 'assets' && data && (
+            <>
+              {rail.details !== 'ready' && dataStatus}
+              {tappedAsset ? (
+                <FeatureDetails asset={tappedAsset} net={data.net} details={details} />
+              ) : (
                 <VisibleAssets
                   net={data.net}
-                  assets={selectedAsset === null ? assets : tappedAsset ? [tappedAsset] : []}
-                  details={detailsState === 'ready' ? data.details : null}
-                  selected={selectedAsset}
+                  assets={assets}
+                  details={details}
+                  mapFailed={mapFailed}
+                  layersOff={!availableKinds.some((kind) => kinds.includes(kind))}
+                  onLayers={() => {
+                    setScreen('layers');
+                  }}
                 />
-              </>
-            ) : (
-              <p>{t('hud.loading')}</p>
-            ))}
-          {screen === 'details' &&
-            (model ? (
-              <>
-                {nearest && (
-                  <p>
-                    {reference.caption} · {nearest.candidate.subdivisionName} ·{' '}
-                    {nearestMp === null ? t('hud.noTrackMp') : number(nearestMp, 3)}
-                  </p>
-                )}
-                <StatusCard model={model} onUnlock={unlock} />
-                {result?.status === 'NO_PERMISSION' && <p>{t('hud.permission')}</p>}
-                {!live && (
-                  <button type="button" onClick={retryGps}>
-                    {t('hud.retryGps')}
-                  </button>
-                )}
-                <RouteChooser
-                  choices={view.model.choices}
-                  conflict={view.conflict}
-                  singleRoute={view.model.singleRoute}
-                  onChoose={choose}
-                />
-              </>
-            ) : (
-              <p>{t('hud.waiting')}</p>
-            ))}
+              )}
+            </>
+          )}
+          {screen === 'details' && data && model && (
+            <>
+              {nearest && (
+                <p>
+                  {reference.caption} · {routeName} ·{' '}
+                  {nearestMp === null
+                    ? t('hud.noTrackMp')
+                    : t('card.mp', { value: fmt(nearestMp, 3) })}{' '}
+                  · {distance}
+                </p>
+              )}
+              <StatusCard model={model} onUnlock={unlock} />
+              {gpsHelp && <p>{t(gpsHelp)}</p>}
+              {!live && (
+                <button type="button" onClick={retryGps}>
+                  {t('hud.retryGps')}
+                </button>
+              )}
+              <RouteChooser
+                choices={view.model.choices}
+                conflict={view.conflict}
+                singleRoute={view.model.singleRoute}
+                onChoose={choose}
+              />
+            </>
+          )}
           {screen === 'layers' && (
             <>
               <CompanyLayers
@@ -1005,26 +975,32 @@ export function App(props: {
                   changeSettings({ company: id });
                 }}
               />
-              <fieldset>
-                <legend>{t('hud.layers')}</legend>
-                {availableKinds.map((kind) => (
-                  <label class="layer-choice" key={kind}>
-                    <input
-                      type="checkbox"
-                      checked={kinds.includes(kind)}
-                      onChange={(e) => {
-                        const checked = e.currentTarget.checked;
-                        changeSettings({
-                          assetKinds: checked ? [...kinds, kind] : kinds.filter((k) => k !== kind),
-                        });
-                      }}
-                    />
-                    {t(`asset.kind.${kind}`)}
-                  </label>
-                ))}
-              </fieldset>
+              {availableKinds.length > 0 && (
+                <fieldset>
+                  <legend>{t('hud.layers')}</legend>
+                  {availableKinds.map((kind) => (
+                    <label class="layer-choice" key={kind}>
+                      <input
+                        type="checkbox"
+                        checked={kinds.includes(kind)}
+                        onChange={(e) => {
+                          const checked = e.currentTarget.checked;
+                          changeSettings({
+                            assetKinds: checked
+                              ? [...kinds, kind]
+                              : kinds.filter((k) => k !== kind),
+                          });
+                        }}
+                      />
+                      {t(`asset.kind.${kind}`)}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+              <h3>{t('settings.basemap')}</h3>
               <BasemapSwitch
                 basemap={settings.basemap}
+                ask={askBasemap}
                 onChange={(basemap) => {
                   changeSettings({ basemap });
                 }}
@@ -1032,34 +1008,13 @@ export function App(props: {
             </>
           )}
           {screen === 'settings' && <Settings settings={settings} onChange={changeSettings} />}
-          {screen === 'about' && <About installed={installed} />}
+          {screen === 'about' && (
+            <About installed={rail.installed} datasetVersion={data?.net.datasetVersion ?? null} />
+          )}
           {screen === 'offline' && (
             <>
-              <p>{t('hud.notice')}</p>
-              {data && (
-                <p>
-                  {data.net.datasetVersion} · {data.snapshotDate}
-                </p>
-              )}
-              {installed === null && data && detailsState === 'ready' && <p>{t('hud.notSaved')}</p>}
-              {data && detailsState === 'failed' && <p>{t('hud.noDetails')}</p>}
-              {detailNotice}
-              {removal === 'failed' && <p role="alert">{t('offline.removeFailed')}</p>}
-              {phase.kind === 'loading' ? (
-                <p>{t('hud.loading')}</p>
-              ) : data && detailsState !== 'ready' ? null : removal === 'removing' ? (
-                <p role="status">{t('offline.removing')}</p>
-              ) : (
-                <OfflineData
-                  installed={installed}
-                  damagedCode={phase.kind === 'unavailable' ? phase.code : null}
-                  remote={manifest}
-                  state={offline}
-                  onUpdate={download}
-                  onCheck={checkManifest}
-                  onRemove={remove}
-                />
-              )}
+              <p>{t('app.footer')}</p>
+              <OfflineData rail={rail} appSaved={appSaved} onUpdateApp={updates.apply} />
             </>
           )}
         </Sheet>

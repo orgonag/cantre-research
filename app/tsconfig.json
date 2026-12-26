@@ -22,8 +22,10 @@
     "src/**/*.json",
     "test/**/*.ts",
     "e2e/**/*.ts",
+    "e2e/**/*.mts",
     "playwright.config.ts",
     "vite.config.ts",
+    "csp-plugin.ts",
     "licenses-plugin.ts",
     "vitest.config.ts"
   ],

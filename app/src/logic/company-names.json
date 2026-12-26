@@ -1,7 +1,7 @@
 {
   "_source": "NRWN TRACK OPERATORMK / OPERATOENA pairs from the pinned provincial packages in pipeline/sources (national snapshot 2026-10-25).",
   "_licence": "Contains information licensed under the Open Government Licence – Canada. https://open.canada.ca/en/open-government-licence-canada",
-  "_limits": "Display aliases only; not current ownership. Unknown is never an alias. CN does not absorb West Coast Railway Association. SRCL names remain separate because the source uses that mark for different named operators.",
+  "_limits": "Display aliases only; not current ownership. Unknown is never an alias. CN does not absorb West Coast Railway Association. SRCL names remain separate because the source uses that mark for different named operators. The first name is the one shown. The CR and GO spellings with \\u0096 are how data built before pipeline 0.2.0 holds the en dash; keep them while an installed copy may still have that data.",
   "names": {
     "ABR": ["Abitibi Bowater"],
     "AMT": ["Agence métropolitaine de transport"],
@@ -25,7 +25,7 @@
     "CMI": ["CMI Transfer Ltd"],
     "CN": ["Canadian National"],
     "CPR": ["Canadian Pacific"],
-    "CR": ["Capital Railway  O-Train"],
+    "CR": ["Capital Railway – O-Train", "Capital Railway \u0096 O-Train"],
     "CRC": ["Cartier Railway"],
     "CSXT": ["CSX Transportation"],
     "CTRW": ["Carlton Trail Railway"],
@@ -34,7 +34,7 @@
     "GEXR": ["Goderich-Exeter Railway"],
     "GFR": ["Grand Forks Railway"],
     "GJR": ["Guelph Junction Railway"],
-    "GO": ["GO Transit  Metrolinx"],
+    "GO": ["GO Transit – Metrolinx", "GO Transit \u0096 Metrolinx"],
     "GSR": ["Great Sandhills Railway"],
     "GWR": ["Great Western Railway"],
     "GWWD": ["Greater Winnipeg Water District"],

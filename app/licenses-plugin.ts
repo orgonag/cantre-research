@@ -10,12 +10,16 @@ import type { Plugin } from 'vite';
  *
  * Which packages: the plugin looks at the modules of the emitted JavaScript chunks and takes the
  * package each node_modules file belongs to, then adds those packages' production
- * `dependencies`, recursively. The second step covers code that is in the site but not visible as
- * a chunk module, namely the maplibre-gl worker file (an emitted asset built from the same
- * package and its dependencies). `@types/*` packages are skipped (types only). Dev tools never
- * appear because only `dependencies` are followed, never `devDependencies`. The repository's own
- * packages (`@cantre/*`, resolved to source outside node_modules) are not listed: their licence is
- * the repository's MIT licence, named in the header.
+ * `dependencies`, recursively. The maplibre-gl library and its worker are in the site as files
+ * that the package publishes, not as chunk modules. The first step finds the package by the
+ * modules that hold the addresses of these files, the second what they were built from.
+ *
+ * `@types/*` packages are skipped (types only). Dev tools never appear because only `dependencies`
+ * are followed, never `devDependencies`. The one exception is helper code that the build tool
+ * itself writes into a chunk (see {@link toolOf}): the tool is then listed by its own licence,
+ * without its dependencies, which do not ship. The repository's own packages (`@cantre/*`, resolved
+ * to source outside node_modules) are not listed: their licence is the repository's MIT licence,
+ * named in the header.
  *
  * A package with no licence file stops the build, so a notice is never silently missing.
  */
@@ -88,8 +92,28 @@ function licenceText(directory: string): string | null {
   return `(licence section of the package README)\n${section.join('\n').trim()}`;
 }
 
-/** Build the file text for the given package directories (exported for the tests). */
-export function renderLicences(directories: readonly string[]): string {
+/**
+ * The package directory of the build tool whose helper code a chunk module is, or null for an
+ * ordinary file. Such modules have no file: their id is a NUL character, the tool's name and a
+ * path, for example `\0vite/preload-helper.js`. An unknown one stops the build, so that a new
+ * tool version cannot add code without its notice.
+ */
+export function toolOf(id: string, from: string): string | null {
+  if (!id.startsWith('\0')) return null;
+  const name = /^\0(vite|rolldown)\//.exec(id)?.[1];
+  const found = name === undefined ? null : resolveDependency(name, from);
+  if (found === null) throw new Error(`licences: unknown helper code ${JSON.stringify(id)}`);
+  return found;
+}
+
+/**
+ * Build the file text for the given package directories and everything they depend on, plus the
+ * given build tools without what they depend on (exported for the tests).
+ */
+export function renderLicences(
+  directories: readonly string[],
+  tools: readonly string[] = [],
+): string {
   const seen = new Map<string, string>();
   const queue = [...directories];
   while (queue.length > 0) {
@@ -105,12 +129,22 @@ export function renderLicences(directories: readonly string[]): string {
       queue.push(found);
     }
   }
-  const blocks = [...seen.entries()]
+  const alone = new Map(
+    tools.map((directory) => {
+      const pkg = readPackage(directory);
+      return [`${pkg.name}@${pkg.version}`, directory] as const;
+    }),
+  );
+  const blocks = [...new Map([...alone, ...seen]).entries()]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([id, directory]) => {
       const pkg = readPackage(directory);
-      const text = licenceText(directory);
-      if (text === null) throw new Error(`licences: no licence file in ${id}`);
+      const full = licenceText(directory);
+      if (full === null) throw new Error(`licences: no licence file in ${id}`);
+      // A tool's file goes on with the licences of what is bundled in the tool, not in this site.
+      const text = seen.has(id)
+        ? full
+        : (full.split(/^#+ .*bundled dependencies/im)[0] ?? '').trim();
       return [
         '='.repeat(72),
         `${pkg.name} ${pkg.version}`,
@@ -134,11 +168,11 @@ export function renderLicences(directories: readonly string[]): string {
 }
 
 /**
- * The Workbox packages whose code is in the emitted service-worker files. Workbox stamps every
- * module it includes with `self["workbox:<name>:<version>"]`, so scanning the emitted `sw.js` and
- * `workbox-*.js` for that marker lists exactly the packages that shipped (workbox-build and the
- * other tools that generated the files are not in the output and so are not found). Each marker
- * maps to the installed package `workbox-<name>`.
+ * The Workbox packages whose code is in the emitted service worker. Workbox stamps every module it
+ * includes with `self["workbox:<name>:<version>"]`, so scanning the emitted `sw.js` for that
+ * marker lists exactly the packages that shipped (workbox-build and the other tools that
+ * generated the file are not in the output and so are not found). Each marker maps to the
+ * installed package `workbox-<name>`.
  */
 export function workboxPackagesIn(sources: readonly string[], from: string): string[] {
   const names = new Set<string>();
@@ -154,15 +188,16 @@ export function workboxPackagesIn(sources: readonly string[], from: string): str
 }
 
 /** Write the notices file and give its precache entry in sw.js the new content's MD5 revision. */
-function finish(outDir: string, fileName: string, chunkPackages: readonly string[]): void {
-  const swFiles = readdirSync(outDir).filter((n) => n === 'sw.js' || /^workbox-.*\.js$/.test(n));
-  const workbox = workboxPackagesIn(
-    swFiles.map((n) => readFileSync(join(outDir, n), 'utf8')),
-    outDir,
-  );
-  const text = renderLicences([...chunkPackages, ...workbox]);
-  writeFileSync(join(outDir, fileName), text);
+function finish(
+  outDir: string,
+  fileName: string,
+  chunkPackages: readonly string[],
+  chunkTools: readonly string[],
+): void {
   const swPath = join(outDir, 'sw.js');
+  const workbox = workboxPackagesIn([readFileSync(swPath, 'utf8')], outDir);
+  const text = renderLicences([...chunkPackages, ...workbox], chunkTools);
+  writeFileSync(join(outDir, fileName), text);
   const revision = createHash('md5').update(text).digest('hex');
   const entry = new RegExp(`(url:"${fileName.replace('.', '\\.')}",revision:")[0-9a-f]+(")`);
   const sw = readFileSync(swPath, 'utf8');
@@ -171,15 +206,16 @@ function finish(outDir: string, fileName: string, chunkPackages: readonly string
 }
 
 /**
- * Two steps, because the Workbox files do not exist until vite-plugin-pwa has run (it runs in
+ * Two steps, because the service worker does not exist until vite-plugin-pwa has run (it runs in
  * `closeBundle`): `generateBundle` writes the notices for the chunk packages, so the file exists
  * for the precache list; `closeBundle`, which must come after VitePWA in the plugins array, adds
- * the Workbox packages found in the emitted service-worker files and updates the file's
- * precache revision (Workbox uses the MD5 of the content).
+ * the Workbox packages found in the emitted service worker and updates the file's precache
+ * revision (Workbox uses the MD5 of the content).
  */
 export function licencesPlugin(fileName = 'third-party-licenses.txt'): Plugin {
   let outDir = '';
   let chunkPackages: string[] = [];
+  let chunkTools: string[] = [];
   return {
     name: 'cantre-third-party-licences',
     apply: 'build',
@@ -191,20 +227,28 @@ export function licencesPlugin(fileName = 'third-party-licenses.txt'): Plugin {
       order: 'post',
       handler(error) {
         if (error) return;
-        finish(outDir, fileName, chunkPackages);
+        finish(outDir, fileName, chunkPackages, chunkTools);
       },
     },
     generateBundle(_options, bundle) {
       const directories = new Set<string>();
+      const tools = new Set<string>();
       for (const item of Object.values(bundle)) {
         if (item.type !== 'chunk') continue;
         for (const id of Object.keys(item.modules)) {
-          const directory = packageDirOf(id);
+          const tool = toolOf(id, outDir);
+          if (tool !== null) tools.add(tool);
+          const directory = tool === null ? packageDirOf(id) : null;
           if (directory !== null) directories.add(directory);
         }
       }
       chunkPackages = [...directories];
-      this.emitFile({ type: 'asset', fileName, source: renderLicences(chunkPackages) });
+      chunkTools = [...tools];
+      this.emitFile({
+        type: 'asset',
+        fileName,
+        source: renderLicences(chunkPackages, chunkTools),
+      });
     },
   };
 }

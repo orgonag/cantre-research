@@ -4,11 +4,46 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <title>CANTRE</title>
+    <title>CANTRE: railway milepost from GPS</title>
+    <meta
+      name="description"
+      content="Calculated railway milepost from your phone's GPS on Canadian main lines. Works offline. Research software. Not for safety, operations or track access."
+    />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <!-- A shared link's preview is read without the page's own address, so these are absolute. -->
+    <link rel="canonical" href="https://orgonag.github.io/cantre-research/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://orgonag.github.io/cantre-research/" />
+    <meta property="og:title" content="CANTRE: railway milepost from GPS" />
+    <meta
+      property="og:description"
+      content="Calculated railway milepost from your phone's GPS on Canadian main lines. Works offline. Research software. Not for safety, operations or track access."
+    />
+    <meta
+      property="og:image"
+      content="https://orgonag.github.io/cantre-research/icons/icon-512.png"
+    />
+    <meta property="og:image:alt" content="CANTRE icon: a railway track on a blue background" />
+    <meta name="twitter:card" content="summary" />
   </head>
   <body>
-    <div id="app"></div>
-    <noscript>CANTRE needs JavaScript to run.</noscript>
+    <div id="app">
+      <!-- Seen only when the app's script is late or missing (style.css); main.tsx removes it. -->
+      <p class="starting">
+        Loading CANTRE. If this stays, check your connection, close every CANTRE tab and window, and
+        open CANTRE again. If that does not help, update your browser.
+      </p>
+      <p class="starting" lang="fr">
+        Chargement de CANTRE. Si ce message reste affiché, vérifiez votre connexion, fermez tous les
+        onglets et toutes les fenêtres de CANTRE, puis ouvrez CANTRE de nouveau. Si cela ne suffit
+        pas, mettez à jour votre navigateur.
+      </p>
+    </div>
+    <noscript>
+      <p>CANTRE needs JavaScript to run.</p>
+      <p lang="fr">CANTRE a besoin de JavaScript pour fonctionner.</p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

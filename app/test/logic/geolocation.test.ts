@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MATCH_CONFIG } from '@cantre/core';
 import type { MatchEvent } from '@cantre/core';
 import { watchFixes } from '../../src/logic/geolocation.js';
@@ -146,11 +146,26 @@ describe('watchFixes', () => {
       'denied',
     );
     fail(error(3));
-    push(position({}, NOW + 2000));
     expect(events).toEqual([{ type: 'locationError', code: 'TIMEOUT' }]);
     push(position());
     expect(events[1]).toEqual({ type: 'permission', state: 'granted' });
     expect(events[2]).toMatchObject({ type: 'fix' });
+  });
+
+  it('takes a position with a wrong time as a sign that the location is allowed again', () => {
+    const { geo, push } = fakeGeo();
+    const events: MatchEvent[] = [];
+    const stop = watchFixes(
+      geo,
+      () => NOW,
+      (e) => events.push(e),
+      undefined,
+      'denied',
+    );
+    push(position({}, NOW + 2000));
+    push(position({}, NOW + 3000));
+    expect(events).toEqual([{ type: 'permission', state: 'granted' }]);
+    expect(stop.droppedFutureFixes).toBe(2);
   });
 
   it('reports an absent device without starting a watch', () => {
@@ -268,9 +283,179 @@ describe('watchFixes', () => {
       () => NOW,
       () => undefined,
     );
-    expect(options[0]).toMatchObject({ enableHighAccuracy: true, maximumAge: 0 });
+    // After 10 s without a position the browser reports TIMEOUT.
+    expect(options[0]).toEqual({ enableHighAccuracy: true, maximumAge: 0, timeout: 10_000 });
     stop();
     stop();
     expect(cleared).toEqual([7]);
+  });
+
+  describe('after a refusal, with the device of the page and those of new frames', () => {
+    let clock = NOW;
+    let own = fakeGeo();
+    let frames: ReturnType<typeof fakeGeo>[] = [];
+    let removed: number[] = [];
+    let seen: string[] = [];
+    let watch: () => () => void;
+
+    beforeEach(async () => {
+      clock = NOW;
+      own = fakeGeo();
+      frames = [];
+      removed = [];
+      seen = [];
+      vi.stubGlobal('navigator', { geolocation: own.geo });
+      vi.stubGlobal('document', {
+        createElement: () => {
+          const nth = frames.push(fakeGeo()) - 1;
+          return {
+            contentWindow: { navigator: { geolocation: frames[nth]?.geo } },
+            remove: () => removed.push(nth),
+          };
+        },
+        body: { append: () => undefined },
+      });
+      vi.resetModules(); // The module remembers what was refused.
+      const page = await import('../../src/logic/geolocation.js');
+      watch = () =>
+        page.watchFixes(
+          undefined,
+          () => clock,
+          (e) => seen.push(e.type === 'permission' ? e.state : e.type),
+          undefined,
+          seen.findLast((e) => e === 'denied' || e === 'granted') === 'denied'
+            ? 'denied'
+            : 'granted',
+        );
+      // The app starts, and the user refuses.
+      const start = watch();
+      clock += 3000;
+      own.fail(error(1));
+      start();
+      expect(seen.splice(0)).toEqual(['denied']);
+      seen.push('denied');
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('asks through a new frame when the page is refused unasked, and keeps an allowed one', () => {
+      const second = watch();
+      own.fail(error(1));
+      expect(seen).toEqual(['denied']); // The question of the frame is open.
+      frames[0]?.fail(error(1));
+      expect(seen).toEqual(['denied', 'denied']);
+      second();
+
+      const third = watch();
+      own.fail(error(1));
+      expect(removed).toEqual([0]);
+      frames[1]?.push(position());
+      expect(seen).toEqual(['denied', 'denied', 'granted', 'fix']);
+      third();
+      expect(frames[1]?.cleared).toEqual([7]);
+
+      // The signal was lost, and the user taps Retry GPS: no new question.
+      watch();
+      own.fail(error(1));
+      frames[1]?.push(position());
+      expect(seen).toEqual(['denied', 'denied', 'granted', 'fix', 'fix']);
+      expect(frames).toHaveLength(2);
+      expect(removed).toEqual([0]);
+    });
+
+    it.each([2, 3])('says that the location is allowed when a frame gets the error %i', (code) => {
+      const second = watch();
+      own.fail(error(1));
+      frames[0]?.fail(error(code));
+      frames[0]?.fail(error(code));
+      expect(seen).toEqual(['denied', 'granted', 'locationError', 'locationError']);
+      second();
+    });
+
+    it('says that the location is allowed when the page has no position', () => {
+      watch();
+      own.fail(error(2));
+      expect(seen).toEqual(['denied', 'granted', 'locationError']);
+    });
+
+    describe('a timeout of the page, which can come while its question is still open', () => {
+      let state = 'prompt';
+      const answered = (): Promise<void> => new Promise((resolve) => setTimeout(resolve));
+      beforeEach(() => {
+        state = 'prompt';
+        const permissions = { query: () => Promise.resolve({ state }) };
+        vi.stubGlobal('navigator', { geolocation: own.geo, permissions });
+      });
+
+      it('means that the location is allowed only when the browser says so', async () => {
+        watch();
+        own.fail(error(3));
+        await answered();
+        expect(seen).toEqual(['denied', 'locationError']);
+        state = 'granted';
+        own.fail(error(3));
+        await answered();
+        expect(seen.splice(2)).toEqual(['locationError', 'granted', 'locationError']);
+      });
+
+      it('says nothing more after a position', async () => {
+        state = 'granted';
+        watch();
+        own.fail(error(3));
+        own.push(position());
+        await answered();
+        expect(seen).toEqual(['denied', 'locationError', 'granted', 'fix']);
+      });
+
+      it('says nothing more after the watch has ended', async () => {
+        state = 'granted';
+        const stop = watch();
+        own.fail(error(3));
+        stop();
+        await answered();
+        expect(seen).toEqual(['denied', 'locationError']);
+      });
+
+      it('leaves the refusal in a browser that cannot say', async () => {
+        vi.stubGlobal('navigator', { geolocation: own.geo });
+        watch();
+        own.fail(error(3));
+        await answered();
+        expect(seen).toEqual(['denied', 'locationError']);
+      });
+    });
+
+    it('does not ask twice when the user has just answered', () => {
+      watch();
+      clock += 500;
+      own.fail(error(1));
+      expect(frames).toEqual([]);
+      expect(seen).toEqual(['denied', 'denied']);
+    });
+
+    it('uses the device of the page again when that works', () => {
+      watch();
+      own.push(position());
+      expect(frames).toEqual([]);
+      expect(seen).toEqual(['denied', 'granted', 'fix']);
+    });
+  });
+
+  it('asks once at the start, however fast the refusal is', () => {
+    const { geo, fail } = fakeGeo();
+    vi.stubGlobal('navigator', { geolocation: geo });
+    const events: MatchEvent[] = [];
+    try {
+      watchFixes(
+        undefined,
+        () => NOW,
+        (e) => events.push(e),
+      );
+      fail(error(1)); // A second question would need a document, which this test has not.
+      expect(events).toEqual([{ type: 'permission', state: 'denied' }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

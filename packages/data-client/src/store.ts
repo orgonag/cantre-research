@@ -70,31 +70,29 @@ function asResponse(bytes: Uint8Array, type: string): Response {
 
 /** The manifest as stored: the same shape `parseManifest` reads, so it round-trips. */
 function manifestBytes(m: Manifest): Uint8Array {
+  const { packageVersions, trackRecordYears, ...rest } = m;
   const provinces = Object.fromEntries(
-    Object.entries(m.packageVersions).map(([code, packageVersion]) => [code, { packageVersion }]),
+    Object.entries(packageVersions).map(([code, packageVersion]) => [
+      code,
+      { packageVersion, trackRecordYears: trackRecordYears?.[code] }, // JSON omits undefined
+    ]),
   );
-  return new TextEncoder().encode(JSON.stringify({ ...m, packageVersions: undefined, provinces }));
-}
-
-/** True when `a` is a better install than `b`: later snapshot date, then later dataset version. */
-function newer(a: Manifest, b: Manifest): boolean {
-  if (a.snapshotDate !== b.snapshotDate) {
-    return a.snapshotDate > b.snapshotDate;
-  }
-  return a.datasetVersion > b.datasetVersion;
+  return new TextEncoder().encode(JSON.stringify({ ...rest, provinces }));
 }
 
 /**
- * The best complete install, or null. A cache counts only if its manifest parses and all three
- * entries exist. If several are complete (a crash between storing a new version and deleting the
- * old), the one with the later `snapshotDate`, then the later `datasetVersion`, wins.
+ * The complete install in use, or null. A cache counts only if its manifest parses and all three
+ * entries exist. If several are complete (the page ended between storing a new version and
+ * deleting the old, or the browser refused the deletion), the one installed last wins: `keys()`
+ * lists caches in the order in which they were created. Their dates cannot tell, because two
+ * builds of the same download have the same `snapshotDate`, and a release can go back to an
+ * earlier build.
  */
 export async function findInstalled(
   storage: CacheStorageLike,
   excluded: ReadonlySet<string> = new Set(),
 ): Promise<Installed | null> {
-  let best: Installed | null = null;
-  for (const name of await storage.keys()) {
+  for (const name of (await storage.keys()).reverse()) {
     if (!name.startsWith(CACHE_PREFIX) || excluded.has(name)) {
       continue;
     }
@@ -108,17 +106,15 @@ export async function findInstalled(
       if (manifestRes === undefined || snapshotRes === undefined || detailsRes === undefined) {
         continue;
       }
-      const manifest = parseManifest(await manifestRes.json());
+      const manifest = parseManifest(await manifestRes.json(), 'storage');
       if (name !== cacheName(manifest.datasetVersion)) continue;
-      if (best === null || newer(manifest, best.manifest)) {
-        best = { manifest, snapshot: snapshotRes, assetDetails: detailsRes };
-      }
+      return { manifest, snapshot: snapshotRes, assetDetails: detailsRes };
     } catch {
       // An unreadable cache (open, match or manifest) does not invalidate other versions.
       continue;
     }
   }
-  return best;
+  return null;
 }
 
 /** Reads the two stored files of an install. */
@@ -129,15 +125,19 @@ export async function readFiles(installed: Installed): Promise<InstalledFiles> {
       assetDetailsGz: new Uint8Array(await installed.assetDetails.arrayBuffer()),
     };
   } catch (error) {
-    throw new DataClientError('FETCH_FAILED', `cached data could not be read: ${errorText(error)}`);
+    throw new DataClientError(
+      'STORAGE_FAILED',
+      `cached data could not be read: ${errorText(error)}`,
+    );
   }
 }
 
 /**
  * Stores a verified download, then deletes every other version. Order: data files, manifest
  * (last), then the old caches. If storing fails (for example the browser's storage quota), the
- * new cache is removed when it did not exist before and the error is `FETCH_FAILED`; older
- * versions are not touched.
+ * new cache is removed when it did not exist before and the error is `STORAGE_FAILED`; older
+ * versions are not touched. An old version that cannot be deleted is no failure: it loses its
+ * manifest first, so it no longer counts and only takes up space.
  */
 export async function install(
   storage: CacheStorageLike,
@@ -163,14 +163,19 @@ export async function install(
       }
     }
     throw new DataClientError(
-      'FETCH_FAILED',
+      'STORAGE_FAILED',
       `could not store the data in this browser: ${errorText(e)}`,
     );
   }
-  for (const other of await storage.keys()) {
-    if (other.startsWith(CACHE_PREFIX) && other !== name) {
-      await storage.delete(other);
+  try {
+    for (const other of await storage.keys()) {
+      if (other.startsWith(CACHE_PREFIX) && other !== name) {
+        await (await storage.open(other)).delete(KEYS.manifest);
+        await storage.delete(other);
+      }
     }
+  } catch {
+    // It only takes up space until the next update or "Remove data".
   }
 }
 

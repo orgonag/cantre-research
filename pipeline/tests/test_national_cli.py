@@ -126,6 +126,8 @@ def test_national_writes_snapshot_details_and_manifest(
     assert sorted(manifest["provinces"]) == ["ab", "sk"]
     assert manifest["provinces"]["ab"]["packageVersion"] == "synthetic-ab"
     assert manifest["provinces"]["sk"]["packageVersion"] == "synthetic"
+    assert manifest["provinces"]["ab"]["trackRecordYears"] == {"oldest": 2016, "newest": 2016}
+    assert manifest["provinces"]["sk"]["trackRecordYears"] == {"oldest": 2011, "newest": 2014}
 
     # One national version, derived from the package hashes (and the TC file's) and the config.
     source = {s["sourceId"]: s["sha256"] for s in manifest["sources"]}
