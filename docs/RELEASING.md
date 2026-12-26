@@ -40,8 +40,8 @@ for the desktop version of the page. The `gh` commands do the same from a comput
    In the repository it is under **Actions**. On a phone, tap **More** first.
 2. Tap **Run workflow**. A small form opens. Leave the branch at `main`, because no other branch
    can be published, and tap **Run workflow** in the form.
-3. Open the new run at the top of the list. Wait until it is green, about 15 to 25 minutes. A slow
-   government server can add 20 minutes.
+3. Open the new run at the top of the list. Wait until it is green, about half an hour. A slow
+   government server can add 20 minutes, and so can the wait for a free Mac at GitHub.
 
 ```sh
 gh workflow run deploy.yml --ref main
@@ -81,6 +81,9 @@ Open the red job and read the last lines of the red step.
 
 - **`ci` or `build` is red.** Nothing was published, and the live site has not changed. Get the
   cause fixed, then start a new run.
+  - The job `safari` was cancelled and shows no steps: GitHub had no free Mac for 15 minutes. Nothing
+    is wrong with the change. At the top right of the run choose **Re-run jobs**, then **Re-run
+    failed jobs**. The jobs that passed are not repeated.
   - For `DOWNLOAD_FAILED`, `TRUNCATED_DOWNLOAD` or `HASH_MISMATCH`, read
     [When a government server is down](#when-a-government-server-is-down-or-a-file-has-changed).
   - `SAME_VERSION`: the rail data differ from the live data, but both have the same version. If

@@ -2,7 +2,7 @@
 
 ## Production readiness audit — 2026-12-24
 
-**Prepared, not released.** On December 24 and 25, 2026 the whole repository was checked: the
+**Prepared, not released.** From December 24 to 26, 2026 the whole repository was checked: the
 pipeline, the calculation core, the data client, the app, the tests, the workflows and the
 documents. The work started from the live commit,
 [a2a3585](https://github.com/orgonag/cantre-research/commit/a2a35854b5bd10c4cbad4dda8f4042983b3d0d8e).
@@ -23,9 +23,12 @@ R31, R32, R39 and R40 stop this. Both builds in this table use the same source f
 | --- | --- | --- |
 | Dataset version | `nrwn-national-c400fd8d+cantre.0.1.1` | `nrwn-national-41cb5062+cantre.0.2.0` |
 | Neighbouring anchors less than 800 m apart | 22,302 pairs | 22,059 pairs |
-| Mileage and track length differ by over 120 m / 250 m / 1 km | 813 / 154 / 42 pairs | none |
-| Largest difference | 502 km | 120 m |
+| Of these, mileage and track length differ by over 120 m / 250 m / 1 km | 813 / 154 / 42 pairs | none |
+| Of these, largest difference | 502 km | 120 m |
 | Calibrated track | 42,508.6 km in 1,384 intervals | 42,509.3 km in 1,477 intervals |
+
+On longer stretches up to 15 %, at most 1 mile, is still allowed. There 115 pairs differed by over
+250 m, and 96 do now. The largest difference is 1.5 km on 17 km of track.
 
 In the middle of each of the 154 pairs the live data give a milepost, and in 98 of these places the
 strict matcher shows it as a plain match. With the new data 58 of the 154 places have no milepost.
@@ -38,9 +41,10 @@ points agree. The rest comes from crossings that the pipeline can now use (rulin
 Where a milepost is now missing, the counter shows the nearest calibrated line as a reference and
 says so, as in every other gap.
 
-The assets have 50,047 positions on chains. The calculated milepost stays the same for 47,651 of
-them, changes for 1,755 (median 0.013 mi), disappears for 334 and is new for 307. The published
-milepost of an asset is still shown beside the calculated one, also where the two disagree.
+The assets have 50,047 positions on chains. The calculated milepost stays the same for 44,220 of
+them, changes for 1,755 (median 0.013 mi), disappears for 334 and is new for 307. The other 3,431
+have none in either build. The published milepost of an asset is still shown beside the calculated
+one, also where the two disagree.
 
 [check-endpoints.mjs](../scripts/check-endpoints.mjs) now applies the same rule to every pair of the
 finished data, so a deployment stops if the pipeline joins such a pair again.
@@ -55,6 +59,11 @@ track:
 | --- | --- | --- |
 | Main lines, one place in every kilometre, 5 m accuracy | 4,949 of 47,752 | 654 |
 | Stations, 8 m accuracy | 1,313 of 2,518 | 283 |
+
+The number of plain matches does not change (37,563 and 879). The other places now give
+`MATCHED_SUBDIVISION`: the subdivision is clear, but more than one of its tracks fits. The counter
+then says "Multiple tracks fit" in place of "Route uncertain". So about as many places as before have
+no warning at all: 3,440 before and 3,427 now, of 4,776 (every tenth place on the main lines).
 
 ### Other changes to the data
 
@@ -78,7 +87,7 @@ The faults were reproduced first, most of them in a browser. The largest ones:
 - **The map after a pause.** iOS can end the map library's worker while the app is in the
   background. With MapLibre GL 6.13.0 the counter then went on beside a map without the position
   and with track missing. Version 6.22.0 starts its workers again. With the worker ended by hand in
-  Chromium, the position was back on the map after 2.2 s. Version 6.23.0 was left out because of a
+  Chromium, the position was back on the map after 2 s. Version 6.23.0 was left out because of a
   reported drawing fault ([9420](https://github.com/maplibre/maplibre-gl-js/issues/9420)).
 - **The map offline.** One visit over an ordinary phone connection did not store the map library,
   and every release deleted it. The next start without a connection had no map. It is now stored
@@ -126,8 +135,8 @@ The faults were reproduced first, most of them in a browser. The largest ones:
   also push the whole app up by 125 pixels, with no way back. The [interface
   contract](CORE-RAILHUD.md) describes how all of this works now.
 - **Start and memory.** In Chromium as a phone, slowed four times, with the national data from the
-  same computer, the map appears after 0.5 s (1.7 s before) and the first milepost after 1.7 s
-  (1.4 s before), because the map no longer waits for the data. The page then uses 153 MiB of
+  same computer, the map appears after 0.3 s (1.5 s before) and the first milepost after 1.6 s
+  (1.3 s before), because the map no longer waits for the data. The page then uses 152 MiB of
   JavaScript memory (144 MiB before).
 - **Security.** The page has a content security policy: scripts and styles only from its own site,
   connections only to that site and OpenFreeMap. The map's own requests are held to the same two.
@@ -137,8 +146,16 @@ The faults were reproduced first, most of them in a browser. The largest ones:
 - One browser test failed now and then. When a request started within 2 ms of the moment that the
   test switched interception on, Chromium did not offer the test any later request of that page.
   Interception now stays on from start to end. A test also fails when the app asks any other site.
-- WebKit on GitHub's macOS runner now has 201 tests in 7 files (20 before). None of the new ones had
-  run there when this was written.
+- WebKit on GitHub's macOS runner now has 203 tests in 7 files (20 before). Eight of them always skip
+  themselves there. Only Chromium can imitate high-contrast mode and a notch, and Playwright does not
+  press Escape in WebKit as a keyboard does. In the
+  [first run](https://github.com/orgonag/cantre-research/actions/runs/51895166715) 44 of the then 201
+  tests failed. Two of them had found faults of the app (next section). Most of the others came from
+  the test tool. For each screenshot in WebKit it adds a style to the page, which the new security
+  policy refuses. There it also cannot answer the requests of a page that a service worker controls.
+  In four layout tests the map had kept the height of an earlier window. WebKit on this Mac does the
+  same when the page has lost its graphics memory, so the tests now tell that apart from a wrong
+  layout.
 - The layout tests measured the text in the system font of the computer that ran them. Chromium now
   draws it in Arial, or in Liberation Sans, which has the same widths. With the texts of 3,000 real
   places in 13 small windows, in both languages, the milepost was never cut off in this font or in
@@ -146,13 +163,15 @@ The faults were reproduced first, most of them in a browser. The largest ones:
   French and up to 4 in English, and the card has to be scrolled there.
 - The type check of the pipeline left out its scripts, although one of them runs in every
   deployment. It now covers them.
-- On this branch, on a Mac on December 25: 997 unit tests passed (99.1 % of statements, 95.2 % of
-  branches), and 540 pipeline tests with the real source files (99 %). In Chromium 834 browser tests
-  passed: 275 on a desktop screen, 287 as a Pixel 7 and 272 as an iPhone 13. Nine were skipped: three
-  for fingers on the desktop and six for high-contrast mode on the iPhone. The finished site with
-  the national data worked with and without a connection, and the check stopped three broken copies
-  of it. With Node 24, the version that the workflows use, the unit tests passed too, and the app's
-  build gave the same files byte for byte.
+- On this branch, on a Mac on December 26: 1,001 unit tests passed. They run 99.1 % of the statements
+  and 95.2 % of the branches in the packages and the app's logic. The screens are not measured,
+  because only the browser tests cover them. 540 pipeline tests passed with the real source files
+  (99 % of the lines of its package). In Chromium 840 browser tests passed: 277 on a desktop screen,
+  289 as a Pixel 7 and 274 as an iPhone 13. Nine were skipped: three for fingers on the desktop and
+  six for high-contrast mode on the iPhone. The finished site with the national data worked with and
+  without a connection, and the check stopped three broken copies of it. With Node 24, the version
+  that the workflows use, the unit tests passed too, and the app's build gave the same files byte for
+  byte.
 - The deployment did not wait for the tests of the commit that it published. Nine of the 11
   deployments ended before those tests did. The first one
   ([run 40240582126](https://github.com/orgonag/cantre-research/actions/runs/40240582126))
@@ -176,9 +195,15 @@ Chromium does not have:
 Escape, which could not close the search. This is not an iPhone. Memory, heat, background use and
 real GPS remain unchecked there.
 
+The tests in GitHub's WebKit then found two more. Safari's engine keeps a refused location until the
+page is loaded again, so **Retry GPS** never asked the browser again, and a reload clears the route
+lock. It now asks through a new, empty frame of the page. After a real refusal in the WebKit view,
+the browser was asked again at each tap. And on a Mac the list of railway companies was 25 pixels
+high in place of 44, because the system draws such lists itself. The app now draws this one.
+
 ### Open
 
-- Nothing here was tried on a phone, and the changed workflows have not run on GitHub.
+- Nothing here was tried on a phone, and the changed deployment workflow has not run on GitHub.
 - For the owner: whether M3 ruling R20 should trust the clock of the GPS receiver, whether the first
   request for the background map should wait for a notice, and whether the source files should be kept
   with a release, in case the government servers change them.

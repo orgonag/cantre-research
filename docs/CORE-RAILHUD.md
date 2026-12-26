@@ -204,10 +204,14 @@ Every file runs in Chromium. Seven also run in WebKit on macOS (project `safari-
 in [playwright.config.ts](../app/playwright.config.ts)). All tests share the `page` of
 [helpers.ts](../app/e2e/helpers.ts). It lets no Chromium test reach another site, and a test
 fails when the app asks one. It gives Chromium one font, whose widths are the same on every
-computer, because in a wider font a warning needs more lines. It also corrects the WebKit 2370
-mock of Playwright 1.64.0, which gives the time of a fix in microseconds in place of epoch
-milliseconds. Production continues to reject implausibly future fixes. These WebKit tests are
-not physical iPhone or field-GPS validation.
+computer, because in a wider font a warning needs more lines.
+
+For the WebKit of Playwright 1.64.0 (2370) the same `page` makes up for three faults of the test
+tool. The mock gives the time of a fix in microseconds in place of epoch milliseconds. Each
+screenshot adds a style to the page that the security policy refuses, and only that message is
+dropped. And a test cannot answer the requests of a page that a service worker controls, so a test
+that does this sets `answersRequests` and runs without the worker there. Production continues to
+reject implausibly future fixes. These WebKit tests are not physical iPhone or field-GPS validation.
 
 A local national-data sample (Node 26 on a Mac, 25 fixes, no network transfer included)
 measured 1,252 chains and 64,061 assets: verified load/decode about 1.38 s, display geometry
@@ -236,7 +240,10 @@ accuracy remain unverified. No matcher/index rewrite was justified by this sampl
 The December 2026 update refines the earlier nearest-mainline contract below.
 
 - A fresh fix updates the HUD immediately. The one-second clock and resume listener
-  still expire old fixes. Retry GPS replaces the old watch. A fresh valid reading
+  still expire old fixes. Retry GPS replaces the old watch. Safari's engine keeps a
+  refused location until the page is loaded again, and a reload clears the route lock.
+  So when the browser refuses a retry without asking, the app asks through a new, empty
+  frame of its own page. A fresh valid reading
   after a backwards clock correction restarts ordering without carrying direction
   or recent movement across the jump. The existing lock survives.
 - The GPS route picker uses published identities, including duplicate-name context. It

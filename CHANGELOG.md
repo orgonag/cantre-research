@@ -7,15 +7,18 @@ measurements, and [docs/RELEASING.md](docs/RELEASING.md) describes how a release
 
 ## Unreleased
 
+Checked in browsers on a computer with simulated GPS, not yet on a phone.
+
 Mileposts and lines
 
-- A milepost is no longer calculated where neighbouring reference points disagree. The app could
-  show a wrong number there. About 300 of 42,500 km now show no milepost instead, and about 300
-  other km have one for the first time.
-- "Route uncertain" appears in far fewer places. A siding no longer counts as the line of another
-  railway.
-- The counter says when its milepost is not for your track, as in a yard, and names the right line
-  where it knows it, as at a crossing.
+- A milepost is no longer calculated where neighbouring reference points contradict each other. The
+  app could show a wrong number there. About 300 of 42,500 km have no milepost of their own now.
+  There the counter shows the nearest line that has one, and says so. About 300 other km have a
+  milepost for the first time.
+- "Route uncertain" appears in far fewer places, because a siding no longer counts as the line of
+  another railway. Most of these places now say "Multiple tracks fit" instead.
+- The counter says when its milepost is for another line than yours, as in a yard away from the
+  main line, and names the right line where it knows it, as at a crossing.
 - Far from any track the app names the right line and distance, also in the far north.
 - A track without a milepost says why. A discontinued line says that it is one.
 - **About** says how old the track records of each province are (2012 to 2017). Until now only the
@@ -25,7 +28,7 @@ Offline use and updates
 
 - One visit is enough to use the app and its map without a connection. The main screen now also
   says when the app itself could not be saved.
-- The app says when newer rail data or a new version is ready. A download that was cut off
+- The app says when newer rail data or a new version is ready. A first download that was cut off
   starts again when the connection returns.
 - **Data and sources** says whether the browser has agreed to keep what is saved.
 - A browser that is too old is told which version it needs, before the large download.
@@ -37,6 +40,7 @@ Map and GPS
   so, and **Retry** now also works in Safari. Parts of the roads that are missing after a dead spot
   come back by themselves. An error in the map no longer stops the counter.
 - Zooming with two fingers or a double tap keeps following your position.
+- **Retry GPS** also works in Safari after the location was refused, and a locked route stays locked.
 - When the phone's clock is wrong, or the position is outside Canada, the counter says so in place
   of waiting.
 - On small phones, sideways and with large text, every warning, button and message stays in reach,
@@ -48,6 +52,7 @@ Texts and accessibility
 - A screen reader hears the milepost together with its warnings, and with large text it no longer
   pushes the search bar out of the window. The keyboard focus is no longer lost when a button
   disappears, and it can be seen in the dark theme and in high-contrast mode.
+- In Safari on a Mac the list of railway companies is as high as the other buttons.
 - The chosen units apply to every distance. Dates are written in words, and coordinates in the form
   that the search takes.
 - A search also finds French railway names, and "Saint" for "St".
