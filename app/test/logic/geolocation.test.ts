@@ -146,11 +146,26 @@ describe('watchFixes', () => {
       'denied',
     );
     fail(error(3));
-    push(position({}, NOW + 2000));
     expect(events).toEqual([{ type: 'locationError', code: 'TIMEOUT' }]);
     push(position());
     expect(events[1]).toEqual({ type: 'permission', state: 'granted' });
     expect(events[2]).toMatchObject({ type: 'fix' });
+  });
+
+  it('takes a position with a wrong time as a sign that the location is allowed again', () => {
+    const { geo, push } = fakeGeo();
+    const events: MatchEvent[] = [];
+    const stop = watchFixes(
+      geo,
+      () => NOW,
+      (e) => events.push(e),
+      undefined,
+      'denied',
+    );
+    push(position({}, NOW + 2000));
+    push(position({}, NOW + 3000));
+    expect(events).toEqual([{ type: 'permission', state: 'granted' }]);
+    expect(stop.droppedFutureFixes).toBe(2);
   });
 
   it('reports an absent device without starting a watch', () => {
@@ -347,6 +362,21 @@ describe('watchFixes', () => {
       expect(seen).toEqual(['denied', 'denied', 'granted', 'fix', 'fix']);
       expect(frames).toHaveLength(2);
       expect(removed).toEqual([0]);
+    });
+
+    it.each([2, 3])('says that the location is allowed when a frame gets the error %i', (code) => {
+      const second = watch();
+      own.fail(error(1));
+      frames[0]?.fail(error(code));
+      frames[0]?.fail(error(code));
+      expect(seen).toEqual(['denied', 'granted', 'locationError', 'locationError']);
+      second();
+
+      // A browser can also give the error of the page itself while its question is still open.
+      seen.splice(1);
+      watch();
+      own.fail(error(code));
+      expect(seen).toEqual(['denied', 'locationError']);
     });
 
     it('does not ask twice when the user has just answered', () => {

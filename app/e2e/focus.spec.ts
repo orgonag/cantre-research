@@ -103,13 +103,23 @@ test('Escape empties a search field, and closes the sheet when it is empty', asy
   page,
   browserName,
 }) => {
-  // In Safari a real key press does this. Playwright's closes the sheet the first time already.
-  test.skip(browserName === 'webkit', 'Playwright does not press Escape as a keyboard does');
   await openApp(page);
   await expect(page.locator('.hud-route')).toBeEnabled();
   for (const opener of [/^Find subdivision/, /Choose route$/]) {
     await page.getByRole('button', { name: opener }).first().click();
     const field = page.getByRole('searchbox');
+    // Safari leaves an empty field to the app. The browser does nothing with an event from a
+    // script, so here only the app can close the sheet.
+    await field.fill('alp');
+    await field.dispatchEvent('keydown', { key: 'Escape' });
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await field.fill('');
+    await field.dispatchEvent('keydown', { key: 'Escape' });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    // Playwright's Escape in WebKit closes the sheet the first time already, a real one does not.
+    if (browserName === 'webkit') continue;
+    await page.getByRole('button', { name: opener }).first().click();
     await field.fill('alp');
     await field.press('Escape');
     await expect(field).toHaveValue('');

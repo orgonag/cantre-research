@@ -44,14 +44,12 @@ const ZOOMED: readonly Size[] = [
   [206, 366],
 ];
 
-/** The height of the map's picture, when it is not that of its frame. It is late by 50 ms at most,
- *  except while the browser has taken the page's graphics memory away: then it keeps its height. */
+/** The height of the map's picture, when it is not that of its frame. It is late by 50 ms at most. */
 const wrongPicture = (page: Page): Promise<string | null> =>
   page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>('.map__canvas canvas');
     const frame = canvas?.closest('.map__canvas');
-    if (!canvas || !frame || canvas.getContext('webgl2')?.isContextLost()) return null;
-    if (canvas.clientHeight === frame.clientHeight) return null;
+    if (!canvas || !frame || canvas.clientHeight === frame.clientHeight) return null;
     return `${String(canvas.clientHeight)} px in a frame of ${String(frame.clientHeight)} px`;
   });
 
@@ -179,17 +177,15 @@ const unreachable = (page: Page): Promise<string[]> =>
 
 /** Parts that hold more than they show and that a finger cannot scroll. The hidden texts count
  *  too: for a screen reader the browser would scroll the whole app, and nobody could scroll it
- *  back. A map without graphics memory does not count (`wrongPicture`). */
+ *  back. */
 const cutOff = (page: Page): Promise<string[]> =>
-  page.evaluate(() => {
-    const canvas = document.querySelector<HTMLCanvasElement>('.map__canvas canvas');
-    const still = canvas?.getContext('webgl2')?.isContextLost() && canvas.closest('.map__canvas');
-    return [...document.querySelectorAll('body, body *')]
-      .filter((part) => part !== still && part.checkVisibility({ visibilityProperty: true }))
+  page.evaluate(() =>
+    [...document.querySelectorAll('body, body *')]
+      .filter((part) => part.checkVisibility({ visibilityProperty: true }))
       .filter((part) => part.clientHeight > 1 && part.scrollHeight > part.clientHeight + 1)
       .filter((part) => ['hidden', 'clip'].includes(getComputedStyle(part).overflowY))
-      .map((part) => `${part.className} cuts off ${String(part.scrollHeight - part.clientHeight)}`);
-  });
+      .map((part) => `${part.className} cuts off ${String(part.scrollHeight - part.clientHeight)}`),
+  );
 
 /** Zoom buttons that something touches or that are too low for a finger, and zoom buttons that are
  *  missing although there is room for them. */

@@ -257,10 +257,12 @@ test('a failed data removal leaves the lock and counter in use', async ({ page }
   await page.getByRole('button', { name: /^Lock section Alpha,/ }).click();
   await expect(page.locator('.hud-lock')).toBeVisible();
   await page.evaluate(() => {
-    const original = caches.delete.bind(caches);
-    caches.delete = (key) => {
+    // Not on `caches` itself: WebKit forgets what a script puts there.
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called with its own `this`
+    const { delete: original } = CacheStorage.prototype;
+    CacheStorage.prototype.delete = function (this: CacheStorage, key) {
       if (key.startsWith('cantre-data-')) return Promise.reject(new Error('blocked'));
-      return original(key);
+      return original.call(this, key);
     };
   });
   await openScreen(page, 'Offline data');
@@ -300,16 +302,23 @@ test('a blocked location is named with what to do, also while the data is on its
   await expect(counter(page)).toContainText('Allow location for this site');
 });
 
-for (const [name, offset] of [
-  ['slow', -5_000],
-  ['fast', 20_000],
+for (const [name, offset, refused] of [
+  ['slow', -5_000, false],
+  ['slow, after a refusal,', -5_000, true],
+  ['fast', 20_000, false],
 ] as const) {
   test(`a device clock that is ${name} is named as the reason for no milepost`, async ({
     page,
     context,
   }) => {
+    if (refused) await context.clearPermissions();
     await page.clock.install({ time: Date.now() + offset });
     await openApp(page);
+    if (refused) {
+      await expect(counter(page)).toContainText('Location off');
+      await context.grantPermissions(['geolocation']);
+      await counter(page).getByRole('button', { name: 'Retry GPS' }).click();
+    }
     const clockLabel = 'Device clock looks wrong';
     // A phone sends a position about once a second.
     await expect(async () => {

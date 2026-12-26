@@ -110,7 +110,8 @@ macOS (`safari-core` in [playwright.config.ts](app/playwright.config.ts)).
 Linux WebKit rendered a blank WebGL screenshot; do not remove the GPS-dot pixel
 assertion or treat emulation as physical iPhone validation. Every browser test uses the `page`
 of [helpers.ts](app/e2e/helpers.ts), which keeps the tests off other sites. A test that answers
-requests itself also sets `answersRequests`, or WebKit does not ask it.
+requests itself also sets `answersRequests`, or WebKit does not ask it. A WebKit test is repeated
+only when its browser lost the map (`retries` in the config). Every other failure counts at once.
 
 ## Phone follow-up (2026-10-26)
 

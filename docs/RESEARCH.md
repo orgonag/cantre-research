@@ -38,8 +38,8 @@ The length of calibrated track stays the same, but not the places. On 302 km the
 because the reference points there contradict each other. Another 303 km have one for the first time.
 Most of them lie where a wrong posting or a marker post had cut a stretch whose other reference
 points agree. The rest comes from crossings that the pipeline can now use (rulings R33 and R36).
-Where a milepost is now missing, the counter shows the nearest calibrated line as a reference and
-says so, as in every other gap.
+Where a milepost is now missing, Auto shows the nearest calibrated line as a reference and says so.
+A locked route shows no milepost there, as in every other gap.
 
 The assets have 50,047 positions on chains. The calculated milepost stays the same for 44,220 of
 them, changes for 1,755 (median 0.013 mi), disappears for 334 and is new for 307. The other 3,431
@@ -146,16 +146,26 @@ The faults were reproduced first, most of them in a browser. The largest ones:
 - One browser test failed now and then. When a request started within 2 ms of the moment that the
   test switched interception on, Chromium did not offer the test any later request of that page.
   Interception now stays on from start to end. A test also fails when the app asks any other site.
-- WebKit on GitHub's macOS runner now has 203 tests in 7 files (20 before). Eight of them always skip
-  themselves there. Only Chromium can imitate high-contrast mode and a notch, and Playwright does not
-  press Escape in WebKit as a keyboard does. In the
+- WebKit on GitHub's macOS runner now has 204 tests in 7 files (20 before). Seven of them always skip
+  themselves there, because only Chromium can imitate high-contrast mode and a notch. In the
   [first run](https://github.com/orgonag/cantre-research/actions/runs/51895166715) 44 of the then 201
-  tests failed. Two of them had found faults of the app (next section). Most of the others came from
-  the test tool. For each screenshot in WebKit it adds a style to the page, which the new security
-  policy refuses. There it also cannot answer the requests of a page that a service worker controls.
-  In four layout tests the map had kept the height of an earlier window. WebKit on this Mac does the
-  same when the page has lost its graphics memory, so the tests now tell that apart from a wrong
-  layout.
+  tests failed, and in the [second](https://github.com/orgonag/cantre-research/actions/runs/51907674211)
+  13 of 203. Two tests had found faults of the app (next section). The others failed because of the
+  tests and their tools:
+  - The new security policy refuses two styles that are not the app's. Playwright adds one to the page
+    for each screenshot, and the tests now drop that message. The WebKit of Playwright 1.64.0 added
+    the other to every new list ([WebKit bug
+    327212](https://bugs.webkit.org/show_bug.cgi?id=327212)). The tests now use Playwright 1.66.1,
+    whose WebKit no longer does that.
+  - In WebKit Playwright cannot answer the requests of a page that a service worker controls. The
+    tests that need this now run without the worker there.
+  - After about 65 tests both browsers lost the graphics memory of their maps and did not get it back.
+    Such a map also keeps the height of an earlier window, which failed four layout tests in the first
+    run. A test in which this happens is now repeated in a new browser, and no other test is.
+  - Four tests were wrong themselves, and three of these failed in Chromium in the second run. One cut
+    the connection before the app was saved. One measured a button before the card under it had its
+    height. One opened the app within 15 ms of closing it, when the browser still had the old release.
+    One replaced a function in a way that WebKit forgets.
 - The layout tests measured the text in the system font of the computer that ran them. Chromium now
   draws it in Arial, or in Liberation Sans, which has the same widths. With the texts of 3,000 real
   places in 13 small windows, in both languages, the milepost was never cut off in this font or in
@@ -163,11 +173,11 @@ The faults were reproduced first, most of them in a browser. The largest ones:
   French and up to 4 in English, and the card has to be scrolled there.
 - The type check of the pipeline left out its scripts, although one of them runs in every
   deployment. It now covers them.
-- On this branch, on a Mac on December 26: 1,001 unit tests passed. They run 99.1 % of the statements
+- On this branch, on a Mac on December 26: 1,004 unit tests passed. They run 99.1 % of the statements
   and 95.2 % of the branches in the packages and the app's logic. The screens are not measured,
   because only the browser tests cover them. 540 pipeline tests passed with the real source files
-  (99 % of the lines of its package). In Chromium 840 browser tests passed: 277 on a desktop screen,
-  289 as a Pixel 7 and 274 as an iPhone 13. Nine were skipped: three for fingers on the desktop and
+  (99 % of the lines of its package). In Chromium 843 browser tests passed: 278 on a desktop screen,
+  290 as a Pixel 7 and 275 as an iPhone 13. Nine were skipped: three for fingers on the desktop and
   six for high-contrast mode on the iPhone. The finished site with the national data worked with and
   without a connection, and the check stopped three broken copies of it. With Node 24, the version
   that the workflows use, the unit tests passed too, and the app's build gave the same files byte for
@@ -197,9 +207,16 @@ real GPS remain unchecked there.
 
 The tests in GitHub's WebKit then found two more. Safari's engine keeps a refused location until the
 page is loaded again, so **Retry GPS** never asked the browser again, and a reload clears the route
-lock. It now asks through a new, empty frame of the page. After a real refusal in the WebKit view,
-the browser was asked again at each tap. And on a Mac the list of railway companies was 25 pixels
-high in place of 44, because the system draws such lists itself. The app now draws this one.
+lock. It now asks through a new, empty frame of the page. In the WebKit view the location was refused
+twice and then allowed. The milepost then followed the simulated positions, and the locked route
+stayed. And on a Mac the list of railway companies was 25 pixels high in place of 44, because the
+system draws such lists itself. The app now draws this one.
+
+A review of this change found one more, in every browser. After a refusal the counter said "Location
+off" until the first usable position, although the user had allowed the location by then. With a
+phone clock more than 1 s slow there is no usable position, so it said that for good. Now any position
+ends it. In the WebKit view the counter then named the clock, and with no signal at all it said after
+10 s that the location is unavailable.
 
 ### Open
 

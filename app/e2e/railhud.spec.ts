@@ -2,6 +2,7 @@ import {
   GPS_RGB,
   PLACES,
   TRACK_RGB,
+  appStored,
   closeSheet,
   countColour,
   dotInTheMiddle,
@@ -9,6 +10,7 @@ import {
   moveTo,
   openApp,
   openScreen,
+  settled,
   test,
 } from './helpers';
 
@@ -118,14 +120,16 @@ test('tapping a crossing shows only that feature; the menu still opens the full 
 test('a full counter panel on a small phone does not cover the map above it', async ({
   page,
   context,
+  stay,
 }) => {
   // A 4-inch phone inside the browser's bars. At the diamond the panel carries a route warning;
   // losing the connection adds one more line, so the panel has to scroll.
   await page.setViewportSize({ width: 320, height: 480 });
-  await moveTo(context, PLACES.diamond);
+  await stay(PLACES.diamond);
   await openApp(page);
+  await appStored(page); // without a connection the app would otherwise say that it is not saved
+  await settled(page);
   await expect(page.locator('.hud-warning')).toBeVisible();
-  await expect(page.locator('.map__canvas canvas')).toBeVisible();
   await context.setOffline(true);
   const notice = page.locator('.hud-notice');
   await expect(notice).toHaveText(/^Offline/);

@@ -12,9 +12,9 @@ Checked in browsers on a computer with simulated GPS, not yet on a phone.
 Mileposts and lines
 
 - A milepost is no longer calculated where neighbouring reference points contradict each other. The
-  app could show a wrong number there. About 300 of 42,500 km have no milepost of their own now.
-  There the counter shows the nearest line that has one, and says so. About 300 other km have a
-  milepost for the first time.
+  app could show a wrong number there. About 300 of 42,500 km have no milepost of their own now. On
+  **Auto** the counter then shows the nearest line that has one, and says so. With a locked route it
+  shows a dash and **Milepost unavailable**. About 300 other km have a milepost for the first time.
 - "Route uncertain" appears in far fewer places, because a siding no longer counts as the line of
   another railway. Most of these places now say "Multiple tracks fit" instead.
 - The counter says when its milepost is for another line than yours, as in a yard away from the
@@ -41,6 +41,7 @@ Map and GPS
   come back by themselves. An error in the map no longer stops the counter.
 - Zooming with two fingers or a double tap keeps following your position.
 - **Retry GPS** also works in Safari after the location was refused, and a locked route stays locked.
+  The counter no longer keeps saying "Location off" once the location is allowed again.
 - When the phone's clock is wrong, or the position is outside Canada, the counter says so in place
   of waiting.
 - On small phones, sideways and with large text, every warning, button and message stays in reach,

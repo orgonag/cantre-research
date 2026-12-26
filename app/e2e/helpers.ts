@@ -134,9 +134,9 @@ export const test = base.extend<{
   // font, or in Liberation Sans, which has the same widths and which Playwright installs on Linux.
   // WebKit keeps its system font: on macOS that is the font of the iPhone.
   //
-  // The mocked device of the installed Playwright (1.64.0, WebKit 2370) gives the time of a
-  // position in microseconds, although Playwright passes Date.now(). Only that unit is corrected
-  // here: the app goes on refusing a position from the future.
+  // The mocked device of WebKit 2370 (Playwright 1.64.0) gave the time of a position in
+  // microseconds, although Playwright passes Date.now(). Only that unit is corrected here: the app
+  // goes on refusing a position from the future.
   //
   // For each picture that Playwright takes in WebKit it adds a style to the page and takes it away
   // again. The page's own policy refuses it. The script tells `traffic`, which then drops that one
@@ -217,7 +217,7 @@ export const test = base.extend<{
     clearInterval(timer);
   },
   traffic: [
-    async ({ context, baseURL, freshBasemapDefault }, use, testInfo) => {
+    async ({ context, baseURL, freshBasemapDefault }, use) => {
       // Existing opt-out/privacy cases explicitly start with a saved off choice.
       // Fresh-default cases opt out of this fixture and exercise the real startup default.
       if (!freshBasemapDefault)
@@ -261,10 +261,6 @@ export const test = base.extend<{
         );
       });
       await use(traffic);
-      // The browser can take the map's graphics memory away, and the map stands still until it has it
-      // back. The tests bear that, but the log should say so.
-      const lost = [...notes].filter((note) => note.includes('webglcontext'));
-      if (lost.length > 0) console.log(`${testInfo.title}: ${lost.join(', ')}`);
       expect(traffic.refused, ['refused by the security policy', ...notes].join('\n')).toEqual([]);
 
       // The privacy rules, checked on everything the test made the browser send.
@@ -285,6 +281,12 @@ export const test = base.extend<{
           expect(flat, 'a coordinate in request headers').not.toContain(text);
         }
       }
+
+      // GitHub's Macs have a virtual graphics chip. After some dozens of maps it can give out, and
+      // then that browser draws no map any more. A test proves nothing there, so it fails, which
+      // also ends the browser. playwright.config.ts gives such a test another try in a new one.
+      const lost = [...notes].filter((note) => note.includes('webglcontext'));
+      if (lost.length > 0) throw new Error(`The browser lost the map: ${lost.join(', ')}`);
     },
     { auto: true },
   ],
@@ -357,6 +359,16 @@ export async function appStored(page: Page): Promise<void> {
   await dataStored(page);
 }
 
+/**
+ * Wait until the main screen has all that it will show. The buttons over the map stand on the card
+ * with the counter, which grows and shrinks as the data, the reading and the notices arrive.
+ */
+export async function settled(page: Page): Promise<void> {
+  await expect(page.locator('.hud-mp')).toHaveText(/^\d/, STORING);
+  await expect(page.locator('.hud-notice, .map__status')).toHaveCount(0, STORING);
+  await expect(page.locator('.map__canvas canvas')).toBeVisible(STORING);
+}
+
 /** The counter shows a milepost and the map draws the GPS dot. */
 export async function works(
   page: Page,
@@ -370,9 +382,26 @@ export async function works(
   await expect.poll(() => dotInTheMiddle(page, context), wait).toBeGreaterThan(100);
 }
 
+/** Whether an app release waits until no window uses the one before it any more. */
+const releaseWaits = async (context: BrowserContext): Promise<boolean> => {
+  const answers = context.serviceWorkers().map(
+    (worker) =>
+      worker
+        .evaluate(() => {
+          const scope = self as unknown as { readonly registration: ServiceWorkerRegistration };
+          return scope.registration.waiting !== null;
+        })
+        .catch(() => false), // An old worker can end while it is asked.
+  );
+  return (await Promise.all(answers)).includes(true);
+};
+
 /** Close every window of the app and start it again, as on a phone. */
 export async function startAgain(page: Page, context: BrowserContext): Promise<Page> {
   await page.close();
+  // The browser changes to a waiting release some 15 ms after the last window is gone, and until
+  // then it would open the old one. Nobody starts an app again that fast.
+  await expect.poll(() => releaseWaits(context), 'a release is still waiting').toBe(false);
   const next = await context.newPage();
   await next.goto('./');
   return next;

@@ -15,6 +15,7 @@ import {
   openApp,
   openAndInstall,
   openScreen,
+  settled,
   test,
 } from './helpers';
 
@@ -188,15 +189,16 @@ for (const scheme of ['light', 'dark'] as const) {
 
       test('route chooser with two routes, then locked, then in conflict', async ({
         page,
-        context,
+        stay,
       }) => {
+        await stay(PLACES.border); // one check took 10 s in WebKit on GitHub's Mac
         await openAndInstall(page);
         await expect(page.locator('section.chooser li')).toHaveCount(2);
         await check(page);
         await page.getByRole('button', { name: /^Choose this route: Border East,/ }).click();
         await expect(page.locator('.chip--locked')).toBeVisible();
         await check(page);
-        await moveTo(context, PLACES.chain);
+        await stay(PLACES.chain);
         await expect(headline(page)).toHaveText('Your chosen route does not fit this fix');
         await check(page);
       });
@@ -253,9 +255,9 @@ for (const scheme of ['light', 'dark'] as const) {
       await check(page);
     });
 
-    test('French text', async ({ page, context }) => {
+    test('French text', async ({ page, stay }) => {
+      await stay(PLACES.chain);
       await openAndInstall(page);
-      await moveTo(context, PLACES.chain);
       await expect(headline(page)).toHaveText('Matched to a track');
       await openScreen(page, 'Settings');
       await page.getByRole('radio', { name: 'Français' }).check();
@@ -313,11 +315,13 @@ test.describe('what a user has to see', () => {
     page,
     context,
     browserName,
+    stay,
   }) => {
     // The accent colour of the light theme is the colour of the GPS dot.
     const accent = GPS_RGB;
+    await stay(PLACES.chain);
     await openApp(page);
-    await expect(page.locator('.map__status')).toHaveCount(0);
+    await settled(page);
     const edge = { x: 0, y: 200, width: 8, height: 100 };
     expect(await painted(page, context, edge, accent)).toBe(0);
     await page.keyboard.press(nextControl(browserName)); // the first stop is the map
@@ -340,12 +344,14 @@ test.describe('what a user has to see', () => {
     page,
     context,
     traffic,
+    stay,
   }) => {
     const dark = [0x19, 0x25, 0x2c] as const;
     await paleRoads(page, traffic);
     await page.emulateMedia({ colorScheme: 'dark' });
+    await stay(PLACES.chain);
     await openApp(page);
-    await expect(page.locator('.hud-route')).toBeEnabled();
+    await settled(page);
     const free = { x: 20, y: 200, width: 100, height: 60 };
     await expect.poll(() => painted(page, context, free, PALE)).toBeGreaterThan(1000);
     // The zoom buttons are white: a dark blue ring. The others lie on the map itself: their light
@@ -423,7 +429,7 @@ test.describe('what a user has to see', () => {
     });
   }
 
-  test('the lit button shows in high-contrast mode', async ({ page, context }) => {
+  test('the lit button shows in high-contrast mode', async ({ page, context, stay }) => {
     test.skip(/iphone|safari/.test(test.info().project.name), 'Safari has no forced colours');
     // The phone need not support it: this is about how the button looks when it is on.
     await page.addInitScript(() => {
@@ -432,8 +438,9 @@ test.describe('what a user has to see', () => {
       Object.defineProperty(navigator, 'wakeLock', { value: { request } });
     });
     await page.emulateMedia({ forcedColors: 'active' });
+    await stay(PLACES.chain);
     await openApp(page);
-    await expect(page.locator('.map__status')).toHaveCount(0);
+    await settled(page);
     const wake = page.getByRole('button', { name: 'Keep screen awake', exact: true });
     const box = await wake.boundingBox();
     if (!box) throw new Error('no button');
@@ -458,11 +465,13 @@ test.describe('what a user has to see', () => {
     test(`the focus shows on the buttons over the map in a ${colorScheme} high-contrast theme`, async ({
       page,
       context,
+      stay,
     }) => {
       test.skip(/iphone|safari/.test(test.info().project.name), 'Safari has no forced colours');
       await page.emulateMedia({ forcedColors: 'active', colorScheme });
+      await stay(PLACES.chain);
       await openApp(page);
-      await expect(page.locator('.map__status')).toHaveCount(0);
+      await settled(page);
       // The map keeps its pale colours, on which the light ring of a dark theme is hard to see.
       for (const selector of ['.layer-button', '.hud-controls .hud-icon', '.hud-recenter']) {
         const button = page.locator(selector);
@@ -523,6 +532,11 @@ test.describe('what a screen reader hears', () => {
     await page.clock.install();
     await openApp(page);
     await expect(spoken(page)).toContainText('from this line');
+    // The jump leaves a position 4 of its 15 s, so it needs a fresh one. A step of 7 m is not said.
+    const shown = page.locator('.hud-mp');
+    const before = await shown.innerText();
+    await moveTo(context, { ...PLACES.chain, longitude: PLACES.chain.longitude + 0.0001 });
+    await expect(shown).not.toHaveText(before);
     await page.clock.fastForward(11_000);
     await expect(spoken(page)).toHaveText('');
     await expect(page.locator('#position-summary')).toContainText('from this line');

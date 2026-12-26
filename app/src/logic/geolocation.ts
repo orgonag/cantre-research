@@ -103,12 +103,14 @@ function newFrame(): HTMLIFrameElement {
 /**
  * Start watching the device position and feed the matcher.
  * Pass undefined for the browser device, null for an unavailable device. A retry
- * inherits the session's permission until the new watch actually gets a position.
+ * inherits the session's permission until the new watch shows that the location is allowed.
  * When the browser refuses a retry without asking the user, a frame asks instead (`newFrame`).
  *
  * - A position becomes `{ type: 'fix', fix }`.
- * - `PERMISSION_DENIED` becomes `permission: denied`; the first position after a denial is
- *   preceded by `permission: granted`, because the matcher ignores fixes while denied.
+ * - `PERMISSION_DENIED` becomes `permission: denied`. `permission: granted` follows at the first
+ *   sign that the location is allowed again, because the matcher ignores fixes while denied, and
+ *   the counter would go on asking the user to allow it. Any position is such a sign, also one
+ *   with a wrong time, and so is any other error through the frame.
  * - A timeout becomes `locationError: TIMEOUT`; every other error `locationError: UNAVAILABLE`.
  * - A fix whose timestamp is more than `MATCH_CONFIG.futureFixToleranceMs` (ms) ahead of
  *   `nowMs()` is dropped before the matcher sees it, and counted (`droppedFutureFixes`);
@@ -125,16 +127,18 @@ export function watchFixes(
   let denied = initialPermission === 'denied';
   let stopped = false;
 
+  const allowed = (): void => {
+    if (!denied) return;
+    denied = false;
+    onEvent({ type: 'permission', state: 'granted' });
+  };
   const success = (position: GeoPositionLike): void => {
     if (stopped) return;
+    allowed();
     if (position.timestamp - nowMs() > MATCH_CONFIG.futureFixToleranceMs) {
       dropped += 1;
       onDropped?.(dropped);
       return;
-    }
-    if (denied) {
-      denied = false;
-      onEvent({ type: 'permission', state: 'granted' });
     }
     onEvent({ type: 'fix', fix: toFix(position) });
   };
@@ -145,6 +149,9 @@ export function watchFixes(
   const failure = ({ code }: GeoErrorLike): void => {
     if (stopped) return;
     if (code !== PERMISSION_DENIED) {
+      // Safari's engine starts the 10 s when the user has allowed the location. Chromium, which
+      // needs no frame, starts them at once and can give a TIMEOUT while its question is open.
+      if (throughFrame) allowed();
       onEvent({ type: 'locationError', code: code === TIMEOUT ? 'TIMEOUT' : 'UNAVAILABLE' });
       return;
     }

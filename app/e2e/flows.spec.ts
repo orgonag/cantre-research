@@ -1031,6 +1031,7 @@ test.describe('offline', () => {
       )
       .toBeGreaterThan(0);
     await dataStored(page);
+    await expect(page.locator('.rail-hud .hud-notice')).toHaveCount(0);
 
     await context.setOffline(true);
     await expect(page.locator('.rail-hud .hud-notice')).toHaveText(

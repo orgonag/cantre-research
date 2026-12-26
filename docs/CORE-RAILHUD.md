@@ -206,12 +206,15 @@ in [playwright.config.ts](../app/playwright.config.ts)). All tests share the `pa
 fails when the app asks one. It gives Chromium one font, whose widths are the same on every
 computer, because in a wider font a warning needs more lines.
 
-For the WebKit of Playwright 1.64.0 (2370) the same `page` makes up for three faults of the test
-tool. The mock gives the time of a fix in microseconds in place of epoch milliseconds. Each
-screenshot adds a style to the page that the security policy refuses, and only that message is
-dropped. And a test cannot answer the requests of a page that a service worker controls, so a test
-that does this sets `answersRequests` and runs without the worker there. Production continues to
-reject implausibly future fixes. These WebKit tests are not physical iPhone or field-GPS validation.
+In WebKit the same `page` makes up for three faults of the test tool. The mock of Playwright 1.64.0
+gave the time of a fix in microseconds in place of epoch milliseconds. Each screenshot adds a style
+to the page that the security policy refuses, and only that message is dropped. And a test cannot
+answer the requests of a page that a service worker controls, so a test that does this sets
+`answersRequests` and runs without the worker there. Production continues to reject implausibly
+future fixes. These WebKit tests are not physical iPhone or field-GPS validation.
+
+A browser on GitHub's Macs can lose the graphics memory of its map for good. The test then fails and
+is repeated in a new browser, at most twice. A test that fails for any other reason is not repeated.
 
 A local national-data sample (Node 26 on a Mac, 25 fixes, no network transfer included)
 measured 1,252 chains and 64,061 assets: verified load/decode about 1.38 s, display geometry
@@ -243,7 +246,8 @@ The December 2026 update refines the earlier nearest-mainline contract below.
   still expire old fixes. Retry GPS replaces the old watch. Safari's engine keeps a
   refused location until the page is loaded again, and a reload clears the route lock.
   So when the browser refuses a retry without asking, the app asks through a new, empty
-  frame of its own page. A fresh valid reading
+  frame of its own page. "Location off" ends with the first position after that, also one
+  whose time is wrong, and with a timeout in that frame. A fresh valid reading
   after a backwards clock correction restarts ordering without carrying direction
   or recent movement across the jump. The existing lock survives.
 - The GPS route picker uses published identities, including duplicate-name context. It

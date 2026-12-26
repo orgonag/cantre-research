@@ -41,7 +41,8 @@ for the desktop version of the page. The `gh` commands do the same from a comput
 2. Tap **Run workflow**. A small form opens. Leave the branch at `main`, because no other branch
    can be published, and tap **Run workflow** in the form.
 3. Open the new run at the top of the list. Wait until it is green, about half an hour. A slow
-   government server can add 20 minutes, and so can the wait for a free Mac at GitHub.
+   government server can add 20 minutes, and the wait for a free Mac at GitHub about 10. After 15
+   minutes without a Mac GitHub cancels that job ([If the run is red](#if-the-run-is-red)).
 
 ```sh
 gh workflow run deploy.yml --ref main

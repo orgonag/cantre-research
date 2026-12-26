@@ -56,7 +56,14 @@ export default defineConfig({
     { name: 'desktop', testIgnore: ONCE, use: { ...devices['Desktop Chrome'] } },
     { name: 'pixel7', use: { ...devices['Pixel 7'] } },
     { name: 'iphone13', testIgnore: ONCE, use: iPhone13 },
-    { name: 'safari-core', testMatch: SAFARI, use: { ...devices['iPhone 13'] } },
+    {
+      name: 'safari-core',
+      testMatch: SAFARI,
+      use: { ...devices['iPhone 13'] },
+      // The message comes from the `traffic` fixture in e2e/helpers.ts, which says why. A test that
+      // fails for any other reason gets no second try.
+      retries: [{ count: 2, condition: /The browser lost the map/ }],
+    },
   ],
   webServer: {
     command: 'node e2e/server.mjs',
