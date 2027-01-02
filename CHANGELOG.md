@@ -7,8 +7,18 @@ measurements, and [docs/RELEASING.md](docs/RELEASING.md) describes how a release
 
 ## Unreleased
 
+## 2027-01-02 (#26)
+
+[Pull request 26](https://github.com/orgonag/cantre-research/pull/26) ·
+[a37c7a9](https://github.com/orgonag/cantre-research/commit/a37c7a95d372bff93a4761b80f6db56cb3dc8c97) ·
+[Release checks](docs/RESEARCH.md#subdivision-and-milepost-finder-2027-01-02) ·
+data `nrwn-national-41cb5062+cantre.0.2.0`
+
 The browser tab and shared link introduce the Subdivision & Milepost Finder
 under the CANtre name. The preview now shows an illustrated railway and map pin.
+The [README](README.md) explains where the railway data come from, how to
+search without GPS and why some tracks have no milepost. The railway data
+and mileage calculations are unchanged.
 
 ## 2026-12-26 (#25)
 
