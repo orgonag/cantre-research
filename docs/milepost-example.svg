@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="290" viewBox="0 0 860 290" role="img" aria-labelledby="title desc">
+  <title id="title">How CANtre estimates a milepost on a curve</title>
+  <desc id="desc">An invented GPS fix projects onto a curved track halfway along the route between mileposts 12 and 13. The projected point is at milepost 12.5. The dashed line shows the separate distance from the fix to the track.</desc>
+  <rect width="860" height="290" rx="18" fill="#faf7ee"/>
+  <!-- Mirrored curves make the centre point halfway along the path. All values are illustrative. -->
+  <path id="track" d="M98 192 C222 192 270 124 430 124 S638 192 762 192" fill="none" stroke="#17374c" stroke-width="16" stroke-dasharray="3 11"/>
+  <path d="M98 192 C222 192 270 124 430 124 S638 192 762 192" fill="none" stroke="#17374c" stroke-width="10"/>
+  <path d="M98 192 C222 192 270 124 430 124 S638 192 762 192" fill="none" stroke="#faf7ee" stroke-width="5"/>
+  <g font-family="Helvetica, Arial, sans-serif" font-size="25" font-weight="700" fill="#16364b">
+    <path d="M430 40V124" stroke="#0b4f9e" stroke-width="3" stroke-dasharray="6 5"/>
+    <circle cx="430" cy="35" r="23" fill="#d6e6f9"/>
+    <circle cx="430" cy="35" r="13" fill="#0b4f9e" stroke="#fff" stroke-width="3"/>
+    <text x="391" y="44" text-anchor="end" fill="#0b4f9e">GPS fix</text>
+    <text x="448" y="87" fill="#0b4f9e" font-size="22" font-weight="400">Distance to the line</text>
+    <g fill="#17374c" stroke="#faf7ee" stroke-width="4">
+      <circle cx="98" cy="192" r="14"/>
+      <circle cx="762" cy="192" r="14"/>
+    </g>
+    <circle cx="430" cy="124" r="17" fill="#cf4218" stroke="#faf7ee" stroke-width="4"/>
+    <g text-anchor="middle">
+      <text x="98" y="238">MP 12</text>
+      <text x="762" y="238">MP 13</text>
+      <text x="430" y="183" fill="#a53714" font-size="32">MP 12.5</text>
+      <text x="430" y="216" font-size="23" font-weight="400">Halfway along the track</text>
+    </g>
+  </g>
+</svg>

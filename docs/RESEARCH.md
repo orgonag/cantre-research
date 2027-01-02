@@ -1,5 +1,34 @@
 # Research log and unresolved decisions
 
+## National milepost update 2026-12-26
+
+[PR #25](https://github.com/orgonag/cantre-research/pull/25) merged as
+[b2c6b60](https://github.com/orgonag/cantre-research/commit/b2c6b601c1024f91ef3329c300230befe1cac4cc).
+[Main CI](https://github.com/orgonag/cantre-research/actions/runs/51922023514)
+and [Pages deployment 12](https://github.com/orgonag/cantre-research/actions/runs/51969878006)
+passed. The deployment published `nrwn-national-41cb5062+cantre.0.2.0` in place of
+`nrwn-national-c400fd8d+cantre.0.1.1`. Both builds used the same government files.
+The [December 24 audit](#production-readiness-audit--2026-12-24) describes the
+mileage corrections and records the state before release.
+
+The deployment ran the [browser and pipeline tests](../.github/workflows/ci.yml),
+including macOS WebKit. The [build job](https://github.com/orgonag/cantre-research/actions/runs/51969878006/job/160712343701)
+checked source hashes, the assembled site, mileage intervals, size, licence notices
+and the dataset version. It opened the national build online and offline with
+simulated GPS. The [deployment job](https://github.com/orgonag/cantre-research/actions/runs/51969878006/job/160714029529)
+compared all 15 live files with the build after publication.
+
+**Rechecked January 2, 2027.** The [live manifest](https://orgonag.github.io/cantre-research/data/manifest.json)
+matched a fresh local build of the registered inputs byte for byte, including
+the 11 NRWN package hashes and the Transport Canada inventory hash. The [site comparison](../scripts/site-files.mjs)
+also confirmed that all 15 public files matched a clean rebuild of `b2c6b60`
+by size and SHA-256, including both compressed rail files. A fresh
+Chromium session with location denied could look up a subdivision and milepost
+and inspect a crossing’s published and calculated mileage.
+
+These checks establish what was served and how the browser behaved. This release
+has no recorded physical-phone test or independent field-accuracy measurement.
+
 ## Production readiness audit — 2026-12-24
 
 **Prepared, not released.** From December 24 to 26, 2026 the whole repository was checked: the
@@ -440,6 +469,8 @@ around Saskatoon. No pipeline or generated-data bytes changed. These checks do n
 establish current ownership, physical-phone GPS behavior or field accuracy.
 
 ## 2026-10-16 — Local exploratory pilot
+
+See the [historical calculation and aggregate results](PILOT.md).
 
 Located and inspected the original application without modifying its archive.
 Compared the original numerical calculation locally with a public Sutherland track

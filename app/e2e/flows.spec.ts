@@ -266,22 +266,32 @@ test('the page tells a browser tab, a search engine and a shared link what it is
   page,
 }) => {
   await openApp(page);
-  await expect(page).toHaveTitle('CANTRE: railway milepost from GPS');
+  await expect(page).toHaveTitle('Subdivision & Milepost Finder | CANtre');
   const content = (selector: string) =>
     page.locator(`head meta[${selector}]`).getAttribute('content');
   const description = (await content('name="description"')) ?? '';
-  expect(description).toContain('railway milepost');
+  expect(description).toContain('Canadian railway subdivisions and estimated mileposts');
+  expect(description).toContain('with or without GPS');
   expect(description).toContain('Not for safety, operations or track access.');
   expect(await content('property="og:title"')).toBe(await page.title());
   expect(await content('property="og:description"')).toBe(description);
   // A preview service reads these without a base URL, so they must be absolute.
-  const site = await page.locator('head link[rel="canonical"]').getAttribute('href');
+  const site = (await page.locator('head link[rel="canonical"]').getAttribute('href')) ?? '';
   expect(site).toMatch(/^https:\/\/.+\/$/);
   expect(await content('property="og:url"')).toBe(site);
   const image = (await content('property="og:image"')) ?? '';
-  expect(image.startsWith(site ?? 'missing')).toBe(true);
-  // Every icon the page names exists: the tab icon, the iOS home-screen icon, the preview image.
-  const icons = [image.slice((site ?? '').length)];
+  expect(image).toBe(site + 'icons/cantre-preview.png');
+  expect(await content('property="og:image:alt"')).toContain('CANtre');
+  expect(await content('name="twitter:card"')).toBe('summary_large_image');
+  // Fetch from the local build, never from the production host named in the preview.
+  const preview = await page.request.get(new URL(image.slice(site.length), page.url()).href);
+  expect(preview.headers()['content-type']).toBe('image/png');
+  const bytes = await preview.body();
+  // PNG places width and height in the first eight bytes of the IHDR chunk.
+  expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([1200, 630]);
+  expect(await content('property="og:image:width"')).toBe('1200');
+  expect(await content('property="og:image:height"')).toBe('630');
+  const icons: string[] = [];
   for (const rel of ['icon', 'apple-touch-icon']) {
     icons.push((await page.locator(`head link[rel="${rel}"]`).getAttribute('href')) ?? 'missing');
   }
@@ -551,7 +561,7 @@ test.describe('find a location, language, units', () => {
     await openScreen(page, 'Settings');
     await page.getByRole('radio', { name: 'Français' }).check();
     await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
-    await expect(page).toHaveTitle('CANTRE : point milliaire ferroviaire par GPS');
+    await expect(page).toHaveTitle('Recherche de subdivisions et de points milliaires | CANtre');
     await expect(page.getByRole('heading', { level: 2, name: 'Paramètres' })).toBeVisible();
     await details(page);
     await expect(headline(page)).toHaveText('Associé à une voie');

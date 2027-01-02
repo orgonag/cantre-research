@@ -175,8 +175,9 @@ is when it was last examined and improved or amended.
 
 ## TC Grade Crossings Inventory (pipeline source)
 
-Transport Canada's Grade Crossings Inventory supplies mileage for crossings that NRWN does not
-post. Provenance is in `pipeline/sources/tc-gci.json`.
+Transport Canada’s Grade Crossings Inventory helps check posted mileage and can supply a
+reference where the National Railway Network (NRWN) has no usable posted value. The
+[source record](../pipeline/sources/tc-gci.json) identifies the exact CSV used.
 
 - URL: https://open.canada.ca/data/dataset/d0f54727-6c0b-4e5a-aa04-ea1463cf9f4c/resource/a53fda5b-134f-449d-a639-9b896065fc21/download/en-grade-crossing-inventory-2023-update.csv
 - Catalogue: https://open.canada.ca/data/en/dataset/d0f54727-6c0b-4e5a-aa04-ea1463cf9f4c
@@ -186,19 +187,29 @@ post. Provenance is in `pipeline/sources/tc-gci.json`.
 - SHA-256: `5ab3f3b75b20b186800cee244a482a65451ea1c7841fb136c827f69058708a41`
   (matches the value inspected at planning time). UTF-8 with a BOM; kind `file`, so it is hashed
   and copied, not extracted.
-- Columns used: `TC Number`, `Province`, `Mile`, `Subdivision`, `Spur Mile Point`, `Spur Name`,
-  `Railway Company`, `Latitude`, `Longitude`.
-- Join rule (plan Decision 7): a row joins an NRWN SK crossing when its stripped `TC Number`
-  equals `TCID` (not `-1`), `Province` matches, `Spur Mile Point` is `-` or empty, the normalised
-  subdivision names agree (trailing `" - <word>"` operator suffix removed, case-folded, accented
-  letters made plain, a French direction at the end turned into English, letters a-z only), and
-  `Mile` parses to 0 or more. Failures are audited, none silently:
-  a crossing that is not usable as posted and whose row fails the join is rejected with
-  `TC_SPUR_CROSSING`, `TC_SUBDIVISION_MISMATCH` or `TC_BAD_MILE`; a Posted crossing whose TC
-  cross-check could not run (no usable `TCID`, no row of that number and province, or a row that
-  fails the join) keeps its tier and value and gets one `info` line with the failure
-  (`TC_NO_ROW`, `TC_SPUR_CROSSING`, `TC_SUBDIVISION_MISMATCH` or `TC_BAD_MILE`), so `TC_NO_ROW` is
-  only ever `info`; a `TC Number` that appears twice is used for neither record
-  (`TC_DUPLICATE_NUMBER`, info).
-- Coordinates are not used for geometry. `Latitude` and `Longitude` have 0 to 5 decimals and serve
-  only as a sanity distance.
+
+The [CSV reader](../pipeline/src/cantre_pipeline/reader.py) checks for nine column
+headings. It reads `TC Number`, `Province`, `Mile`, `Subdivision`, `Spur Mile Point`,
+`Spur Name` and `Railway Company`. It checks that `Latitude` and `Longitude` are
+present in the header. Their values play no role in matching or calculating a
+position. Track geometry comes from NRWN.
+
+The [national build](../pipeline/src/cantre_pipeline/build.py) processes the
+inventory separately for each province or territory. The
+[crossing rules](../pipeline/src/cantre_pipeline/anchors.py) work as follows.
+
+1. Match a unique `TC Number` to the NRWN crossing’s `TCID` in the same province
+   or territory. Ignore missing identifiers, the `-1` sentinel and repeated numbers.
+2. Require the normalized subdivision names to agree and `Mile` to be a finite,
+   non-negative number. Exclude spur crossings, where `Spur Mile Point` contains
+   a value other than a dash or a blank.
+3. If both sources supply usable mileage, retain the posted NRWN value only
+   when the two agree within the [configured tolerance](../pipeline/README.md#configuration).
+   Otherwise exclude the conflicting pair from calibration (`SOURCE_DISAGREEMENT`).
+4. If the inventory cannot be matched, an otherwise usable NRWN posting can still
+   qualify. If the NRWN posting is unusable, a matching inventory value can
+   qualify in the separate `tc` tier. Both must still pass the applicable track
+   and calibration checks.
+
+The [audit reasons](../pipeline/README.md#audit-reasons) distinguish an unavailable
+cross-check from a conflict and record the reasons for rejected values.

@@ -6,7 +6,7 @@
   },
   "messages": {
     "app.title": "CANTRE",
-    "app.pageTitle": "CANTRE: railway milepost from GPS",
+    "app.pageTitle": "Subdivision & Milepost Finder | CANtre",
     "app.footer": "Research software. Not for safety, operations or track access.",
     "app.statusHeading": "Position",
     "app.updateReady": "A new version of the app is ready.",

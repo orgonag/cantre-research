@@ -7,7 +7,18 @@ measurements, and [docs/RELEASING.md](docs/RELEASING.md) describes how a release
 
 ## Unreleased
 
-Checked in browsers on a computer with simulated GPS, not yet on a phone.
+The browser tab and shared link introduce the Subdivision & Milepost Finder
+under the CANtre name. The preview now shows an illustrated railway and map pin.
+
+## 2026-12-26 (#25)
+
+[Pull request 25](https://github.com/orgonag/cantre-research/pull/25) ·
+[b2c6b60](https://github.com/orgonag/cantre-research/commit/b2c6b601c1024f91ef3329c300230befe1cac4cc) ·
+[Release checks](docs/RESEARCH.md#national-milepost-update-2026-12-26) ·
+data `nrwn-national-41cb5062+cantre.0.2.0`
+
+Checked in desktop browsers with simulated GPS. Physical phone testing and
+independent field validation remain open.
 
 Mileposts and lines
 

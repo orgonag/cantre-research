@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+type: software
+message: >-
+  If you use CANtre in your research, cite this software and record the app
+  build and dataset version you used. Cite the relevant data providers separately.
+title: 'Subdivision & Milepost Finder | CANtre'
+authors:
+  - given-names: Orgo
+    family-names: Nag
+repository-code: 'https://github.com/orgonag/cantre-research'
+url: 'https://orgonag.github.io/cantre-research/'
+license: MIT
+abstract: >-
+  CANtre (Canada Track Rail Estimation) is a browser-based research tool for
+  exploring Canadian railway subdivisions, estimating mileposts along mapped
+  tracks and inspecting public crossing and bridge records.
+keywords:
+  - Canada
+  - railways
+  - mileposts
+  - geospatial data
