@@ -1,5 +1,34 @@
 # Research log and unresolved decisions
 
+## Subdivision and Milepost Finder 2027-01-02
+
+[PR #26](https://github.com/orgonag/cantre-research/pull/26) merged as
+[a37c7a9](https://github.com/orgonag/cantre-research/commit/a37c7a95d372bff93a4761b80f6db56cb3dc8c97).
+[PR checks](https://github.com/orgonag/cantre-research/actions/runs/53263691223),
+[main CI](https://github.com/orgonag/cantre-research/actions/runs/53265237361) and
+[Pages deployment 13](https://github.com/orgonag/cantre-research/actions/runs/53266749744)
+passed. The dataset remained `nrwn-national-41cb5062+cantre.0.2.0`.
+The [release build](https://github.com/orgonag/cantre-research/actions/runs/53266749744/job/164969337554)
+checked the rail files and mileage intervals and opened the national map online and
+offline with simulated GPS. The [deployment check](https://github.com/orgonag/cantre-research/actions/runs/53266749744/job/164970899930)
+and an independent comparison against a local build of the same commit both matched
+all 16 live files by size and SHA-256.
+
+**WebKit retries.** The first two attempts stopped before publication. The first
+trace showed the colour counter returning different results for identical map
+screenshots. In the second, the test intended to simulate a failed download
+received the complete file, so the expected alert never appeared. Both checks
+passed on the same commit in the [final WebKit job](https://github.com/orgonag/cantre-research/actions/runs/53266749744/job/164965772623).
+The test assertions and retry settings stayed unchanged.
+
+**Live browser check.** In a fresh Chrome profile with a phone-sized window,
+location denied and the roads background off, the page showed the expected title,
+build and dataset. The sharing image matched the 1200 × 630 release PNG.
+A milepost search and crossing inspection worked online and again in a new offline
+tab. A separate check confirmed that a crossing can have a published milepost
+even when the surrounding track lacks the reference pair needed for an estimate.
+No physical phone or independent field measurements were used in these checks.
+
 ## National milepost update 2026-12-26
 
 [PR #25](https://github.com/orgonag/cantre-research/pull/25) merged as
