@@ -1,5 +1,7 @@
 # Contributing
 
+Please follow the [code of conduct](CODE_OF_CONDUCT.md) in discussions and contributions.
+
 ## Report a problem
 
 Use the [report form](https://github.com/orgonag/cantre-research/issues/new?template=problem.yml)

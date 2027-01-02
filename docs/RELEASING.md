@@ -294,13 +294,16 @@ Afterwards run the [app checks](../README.md#checks) and correct the versions in
 `package.json` gives it a newer one. Take the override out when a newer `workbox-build` asks for a
 safe `glob` itself.
 
+## Deployment record
+
+[Deployment 12 on December 26, 2026](RESEARCH.md#national-milepost-update-2026-12-26)
+ran the tests, national build, mileage checks, online and offline browser checks,
+publication and comparison of the live files successfully.
+
 ## Not tried yet
 
 - Way A.
-- The new parts of the workflow on GitHub itself: the tests as its first job, the milepost check,
-  the checks that the site is whole and that changed data have a new version, opening the site in a
-  browser, keeping the downloads of a run that fails, the list of files and the check of the live
-  site. That last check passed once when run by hand, on 2026-12-24.
+- Recovery of cached downloads from a failed build.
 - A data refresh with the steps above.
 - The buttons on a phone. Their names come from GitHub's help pages.
 

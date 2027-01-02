@@ -1,15 +1,22 @@
-# Try CANTRE
+# CANtre quick guide
 
-[Open CANTRE](https://orgonag.github.io/cantre-research/) in your browser. It's free
+[Open the Subdivision & Milepost Finder](https://orgonag.github.io/cantre-research/) in your browser. It's free
 and needs no account or installation. Use **Find subdivision or milepost** at the
 top of the map to explore. Allow location if you want to follow your own position.
 
-CANTRE needs iOS or Safari 16.4, Chrome or Edge 108, Firefox 121, or a later version.
+CANtre needs iOS or Safari 16.4, Chrome or Edge 108, Firefox 121, or a later version.
 
 ## Explore without GPS
 
-Tap **Find subdivision or milepost** and try any of these searches. The names,
-numbers and coordinates below are invented examples of the input format.
+If you decline the location request, **Location off** stays on screen. Search
+works once the tracks load. Tap **Find subdivision or milepost** and enter the
+name and number shown in the search hint. Choose **Show on map**. The orange
+ring marks the estimated location. Tap **Menu** (the three lines beside search),
+then **Visible assets**. Expand a crossing and open **Source record** to see
+the underlying data.
+
+For other searches, use these formats. The names, numbers and coordinates below
+are invented examples.
 
 - **Find a subdivision** by typing part of a name or railway. Check the operator and location
   if names repeat. Tap the result to frame the whole subdivision with an orange
@@ -65,14 +72,14 @@ result and diagnostics. Reloading clears a route lock with a notice.
 
 ## Loading and offline use
 
-CANTRE hosts a copy of the public rail network. The first visit loads about
+CANtre hosts a copy of the public rail network. The first visit loads about
 14 MB of compressed rail data. The browser checks and reuses its saved copy on
 later visits. GPS updates and searches never query the original data providers.
-The main screen says when newer rail data is available. CANTRE downloads it only
+The main screen says when newer rail data is available. CANtre downloads it only
 after you tap **Update data** in **Menu → Data and sources**.
 
-You can search and follow as soon as CANTRE verifies the tracks. Crossing and bridge details can
-finish later. Both files must pass verification before CANTRE can save an
+You can search and follow as soon as CANtre verifies the tracks. Crossing and bridge details can
+finish later. Both files must pass verification before CANtre can save an
 offline copy. If the app says **Not saved for offline use yet**, the details did
 not load. It asks for them again by itself, or tap **Retry**. If newer rail data has
 replaced this data in the meantime, only **Retry** gets it, and that is a full download.
@@ -83,7 +90,7 @@ block storage, as private windows often do. **Menu → Data and sources** says w
 part is missing. To save the data again, tap **Save for offline use** there. The app
 itself is tried again while it is open.
 
-On an iPhone, use **Add to Home Screen** in Safari's share menu. Open CANTRE from there
+On an iPhone, use **Add to Home Screen** in Safari's share menu. Open CANtre from there
 once with a connection, so that it saves its own copy. Safari deletes what a website has
 saved after seven days of Safari use without a visit to that site. An app on the Home
 Screen has a count of its own, which starts again each time you open it.
@@ -96,8 +103,8 @@ milepost searches give text results with coordinates.
 When the app says **A new version of the app is ready**, tap **Update**. The page
 reloads, which clears a route lock.
 
-If you see an older layout, open CANTRE online and let it finish loading. Close
-all CANTRE tabs and installed app windows, wait a few seconds and reopen the
+If you see an older layout, open CANtre online and let it finish loading. Close
+all CANtre tabs and installed app windows, wait a few seconds and reopen the
 site to apply any pending update. Keep the saved rail data. Reopening starts
 in **Auto**, so select your subdivision again if needed.
 
@@ -113,19 +120,19 @@ in **Auto**, so select your subdivision again if needed.
   displayed area and your internet address to its provider; following GPS can reveal your
   approximate location. Tap **Turn off roads and places** in **Layers** to stop those
   requests. A saved off choice is respected.
-- GPS calculations happen on your device. CANTRE stores no GPS trace and has no
+- GPS calculations happen on your device. CANtre stores no GPS trace and has no
   analytics or telemetry. The same national rail-data files are downloaded by
   everyone, regardless of location.
 - **Menu → Data and sources** shows the installed dataset and available updates.
   **Government data retrieved** is the day of the download, not the age of the records. An
-  update can also be the same government data, recalculated after a correction in CANTRE.
-  **Menu → About** gives the years in which the track records of each province were made
-  or last revised. They lie between 2012 and 2017.
+  update can also be the same government data, recalculated after a correction in CANtre.
+  Once the rail data are saved, **Menu → About** shows when the track records for
+  each province or territory were created or revised. They date from 2012 to 2017.
 - An asset panel keeps published, Transport Canada and calculated mileposts
   separate. **Source record** exposes the source fields and record identity;
   missing information stays missing.
 - The saved app and rail data work without a connection. The background map needs one,
-  because CANTRE does not save it.
+  because CANtre does not save it.
 
 ## Limits
 
@@ -134,7 +141,7 @@ physical-device endurance and a formal evaluation report remain unverified or
 unfinished. Many source features are dated; the current snapshot excludes Nunavut
 and Prince Edward Island. French text is a draft awaiting native review.
 
-Use CANTRE for research and exploration. It is not for railway operations, safety
+Use CANtre for research and exploration. It is not for railway operations, safety
 decisions or track access. Calculated mileposts are not surveyed positions.
 
 [Source code](https://github.com/orgonag/cantre-research) ·

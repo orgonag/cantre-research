@@ -84,12 +84,12 @@ export default defineConfig({
       injectRegister: false,
       includeAssets: ['icons/*.png'],
       manifest: {
-        name: 'CANTRE',
+        name: 'Subdivision & Milepost Finder | CANtre',
         short_name: 'CANTRE',
         description:
-          'Calculated railway milepost from your GPS, on this device. Research software. ' +
-          'Point milliaire ferroviaire calculé à partir de votre GPS, sur cet appareil. ' +
-          'Logiciel de recherche.',
+          'Explore Canadian railway subdivisions and estimated mileposts with or without GPS. Research only. ' +
+          'Explorez les subdivisions ferroviaires canadiennes et les points milliaires estimés, avec ou sans GPS. ' +
+          'Pour la recherche uniquement.',
         lang: 'en',
         start_url: './',
         scope: './',

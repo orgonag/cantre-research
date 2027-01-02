@@ -6,7 +6,7 @@
   },
   "messages": {
     "app.title": "CANTRE",
-    "app.pageTitle": "CANTRE : point milliaire ferroviaire par GPS",
+    "app.pageTitle": "Recherche de subdivisions et de points milliaires | CANtre",
     "app.footer": "Logiciel de recherche. Ne pas utiliser pour la sécurité, l'exploitation ou l'accès aux voies.",
     "app.statusHeading": "Position",
     "app.updateReady": "Une nouvelle version de l'application est prête.",

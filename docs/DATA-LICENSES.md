@@ -63,9 +63,12 @@ are 2.0. The pipeline reads the one layer each of these packages lacks (`MARKERP
 - Publisher: Transport Canada.
 - Licence: Open Government Licence – Canada.
 - File: the "2023 update" CSV, retrieved 2026-10-24, SHA-256 beginning `5ab3f3b75b20`.
-- Source URL as recorded in [`pipeline/sources/tc-gci.json`](../pipeline/sources/tc-gci.json).
-- Used as a second source for crossing mileposts (anchor tier `tc`). It does not replace the
-  mileposts NRWN publishes.
+- [Official catalogue](https://open.canada.ca/data/en/dataset/d0f54727-6c0b-4e5a-aa04-ea1463cf9f4c)
+  and [recorded CSV URL and checksum](../pipeline/sources/tc-gci.json).
+- The [crossing matching rules](DATA.md#tc-grade-crossings-inventory-pipeline-source)
+  check the crossing number, province and subdivision and exclude spur mileage.
+  CANtre cross-checks posted NRWN mileages and can use an eligible inventory value
+  where NRWN has no usable posting. NRWN supplies the track geometry.
 
 ### Dataset version and snapshot date
 
